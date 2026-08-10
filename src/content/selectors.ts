@@ -1,4 +1,5 @@
 export const INSTAGRAM_SELECTORS = {
+  primaryNavigation: 'nav',
   mainContent: 'main[role="main"], main',
   profileHeader: 'main[role="main"] header, main header',
   profileHeaderImages: 'main[role="main"] header img[alt], main header img[alt]',

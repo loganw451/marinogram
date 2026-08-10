@@ -36,29 +36,25 @@ describe('favourites bar', () => {
     document.body.innerHTML = fixture;
   });
 
-  it('inserts one Shadow DOM host at the top of main content', () => {
+  it('inserts one fixed Shadow DOM host outside Instagram main content', () => {
     const first = ensureFavouritesBar({ document, state: STATE });
     const second = ensureFavouritesBar({ document, state: STATE });
-    const main = document.querySelector('main');
 
     expect(first).toBe(second);
-    expect(main?.firstElementChild).toBe(first);
+    expect(first?.parentElement).toBe(document.body);
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
     expect(first?.shadowRoot).not.toBeNull();
     expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
       ':focus-visible',
     );
     expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
-      'position: sticky',
-    );
-    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
-      'top: calc(60px + env(safe-area-inset-top, 0px))',
+      'position: fixed',
     );
     expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
       'Canvas 94%, CanvasText 6%',
     );
     expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
-      'border-top: 3px solid #e87500',
+      'border-left: 4px solid #e87500',
     );
   });
 
@@ -134,7 +130,7 @@ describe('favourites bar', () => {
     expect(ensureFavouritesBar({ document, state: STATE })).toBeNull();
   });
 
-  it('recreates one bar when Instagram replaces its main content', () => {
+  it('keeps one bar when Instagram replaces its main content', () => {
     const oldHost = ensureFavouritesBar({ document, state: STATE });
     document.querySelector('main')?.remove();
     document.body.insertAdjacentHTML(
@@ -143,8 +139,8 @@ describe('favourites bar', () => {
     );
 
     const newHost = ensureFavouritesBar({ document, state: STATE });
-    expect(oldHost?.isConnected).toBe(false);
-    expect(newHost).not.toBe(oldHost);
+    expect(oldHost?.isConnected).toBe(true);
+    expect(newHost).toBe(oldHost);
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
   });
 
@@ -154,7 +150,7 @@ describe('favourites bar', () => {
     document.body.append(duplicate);
     const host = ensureFavouritesBar({ document, state: STATE });
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
-    expect(host?.parentElement?.matches('main')).toBe(true);
+    expect(host?.parentElement).toBe(document.body);
   });
 
   it('restores and persists collapsed state', () => {
@@ -219,11 +215,13 @@ describe('favourites bar', () => {
       .fn<() => boolean>()
       .mockReturnValueOnce(false)
       .mockReturnValueOnce(true);
+    const downloadExport = vi.fn();
     const shadow = ensureFavouritesBar({
       document,
       state: STATE,
       actions: barActions,
       confirmImport,
+      downloadExport,
     })?.shadowRoot;
     shadow?.querySelector<HTMLButtonElement>(
       '[aria-label="Open favourites settings"]',
@@ -249,6 +247,7 @@ describe('favourites bar', () => {
     )?.click();
     await vi.waitFor(() => {
       expect(textarea?.value).toBe('{"version":1}');
+      expect(downloadExport).toHaveBeenCalledWith('{"version":1}');
     });
   });
 });

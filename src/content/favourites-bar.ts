@@ -10,6 +10,7 @@ export interface FavouritesBarOptions {
   navigate?: (url: string) => void;
   actions?: FavouritesBarActions;
   confirmImport?: () => boolean;
+  downloadExport?: (json: string) => void;
 }
 
 export interface FavouritesBarActions {
@@ -27,6 +28,7 @@ export function ensureFavouritesBar({
   navigate = (url) => window.location.assign(url),
   actions,
   confirmImport = () => window.confirm('Replace your current favourites?'),
+  downloadExport = (json) => downloadJson(document, json),
 }: FavouritesBarOptions): HTMLElement | null {
   const main = document.querySelector(INSTAGRAM_SELECTORS.mainContent);
   if (main === null) return null;
@@ -34,17 +36,25 @@ export function ensureFavouritesBar({
   const hosts = Array.from(
     document.querySelectorAll<HTMLElement>(`#${FAVOURITES_BAR_HOST_ID}`),
   );
-  const existing = hosts.find((host) => main.contains(host)) ?? null;
+  const existing = hosts[0] ?? null;
   for (const host of hosts) {
     if (host !== existing) host.remove();
   }
   if (existing !== null) {
+    setSidebarOffset(existing, document);
     const signature = stateSignature(state);
     if (existing.dataset.stateSignature !== signature) {
       const shadow = existing.shadowRoot;
       if (shadow !== null) {
         shadow.replaceChildren();
-        renderBar(shadow, state, navigate, actions, confirmImport);
+        renderBar(
+          shadow,
+          state,
+          navigate,
+          actions,
+          confirmImport,
+          downloadExport,
+        );
         existing.dataset.stateSignature = signature;
       }
     }
@@ -55,9 +65,17 @@ export function ensureFavouritesBar({
   host.id = FAVOURITES_BAR_HOST_ID;
   host.setAttribute('data-marinogram-owned', '');
   const shadow = host.attachShadow({ mode: 'open' });
-  renderBar(shadow, state, navigate, actions, confirmImport);
+  renderBar(
+    shadow,
+    state,
+    navigate,
+    actions,
+    confirmImport,
+    downloadExport,
+  );
   host.dataset.stateSignature = stateSignature(state);
-  main.prepend(host);
+  setSidebarOffset(host, document);
+  document.body.append(host);
   return host;
 }
 
@@ -67,6 +85,7 @@ function renderBar(
   navigate: (url: string) => void,
   actions: FavouritesBarActions | undefined,
   confirmImport: () => boolean,
+  downloadExport: (json: string) => void,
 ): void {
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -102,6 +121,7 @@ function renderBar(
     state,
     actions,
     confirmImport,
+    downloadExport,
   );
   management.hidden = true;
   collapse.setAttribute('aria-controls', list.id);
@@ -143,6 +163,7 @@ function createManagementPanel(
   state: FavouritesState,
   actions: FavouritesBarActions | undefined,
   confirmImport: () => boolean,
+  downloadExport: (json: string) => void,
 ): HTMLElement {
   const panel = element('section', 'management');
   panel.id = 'marinogram-management';
@@ -219,8 +240,8 @@ function createManagementPanel(
       run(
         actions.export().then((json) => {
           transfer.value = json;
-          transfer.focus();
-          transfer.select();
+          downloadExport(json);
+          error.textContent = 'Favourites exported.';
         }),
         error,
       );
@@ -230,6 +251,42 @@ function createManagementPanel(
 
   panel.append(rows, addForm, transferLabel, transferControls, error);
   return panel;
+}
+
+function downloadJson(document: Document, json: string): void {
+  const view = document.defaultView;
+  if (view === null) return;
+  const url = view.URL.createObjectURL(
+    new view.Blob([json], { type: 'application/json' }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'marinogram-favourites.json';
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  view.setTimeout(() => view.URL.revokeObjectURL(url), 0);
+}
+
+function setSidebarOffset(host: HTMLElement, document: Document): void {
+  const view = document.defaultView;
+  if (view === null) return;
+  let navigationRight = view.innerWidth >= 900 ? 68 : 0;
+  const navigations = document.querySelectorAll<HTMLElement>(
+    INSTAGRAM_SELECTORS.primaryNavigation,
+  );
+  for (const navigation of navigations) {
+    const rect = navigation.getBoundingClientRect();
+    if (
+      rect.left <= 16 &&
+      rect.right > 0 &&
+      rect.height >= view.innerHeight * 0.5
+    ) {
+      navigationRight = Math.max(navigationRight, rect.right);
+    }
+  }
+  host.style.setProperty('--marinogram-left', `${String(navigationRight + 12)}px`);
 }
 
 function createAccountItem(
@@ -349,20 +406,20 @@ function run(operation: Promise<unknown>, error: HTMLElement): void {
 }
 
 const CSS = `
-  :host { color-scheme: light dark; display: block; font: 14px/1.3 system-ui, sans-serif; position: sticky; top: calc(60px + env(safe-area-inset-top, 0px)); z-index: 20; }
+  :host { color-scheme: light dark; display: block; font: 14px/1.3 system-ui, sans-serif; left: var(--marinogram-left, 80px); max-height: calc(100vh - 24px); position: fixed; top: 12px; width: 220px; z-index: 20; }
   * { box-sizing: border-box; }
-  .bar { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-top: 3px solid #e87500; box-shadow: 0 2px 8px color-mix(in srgb, CanvasText 10%, transparent); color: CanvasText; padding: 8px 12px; }
+  .bar { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-left: 4px solid #e87500; border-radius: 8px; box-shadow: 0 2px 8px color-mix(in srgb, CanvasText 10%, transparent); color: CanvasText; max-height: calc(100vh - 24px); overflow-y: auto; padding: 8px 12px; }
   .header { align-items: center; display: flex; justify-content: space-between; margin-bottom: 6px; }
   .title { font-size: 13px; }
   .controls { display: flex; gap: 4px; }
   button { background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; }
   button:focus-visible { outline: 3px solid #e87500; outline-offset: 2px; }
   .control { border-radius: 6px; font-size: 18px; height: 30px; width: 30px; }
-  .accounts { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 8px; }
-  .account { align-items: center; border-radius: 8px; display: flex; flex: 0 0 auto; flex-direction: column; gap: 4px; min-width: 64px; padding: 4px; }
-  .avatar { border-radius: 50%; height: 48px; object-fit: cover; width: 48px; }
+  .accounts { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px 8px; }
+  .account { align-items: center; border-radius: 8px; display: flex; gap: 8px; min-width: 0; padding: 5px; width: 100%; }
+  .avatar { border-radius: 50%; flex: 0 0 auto; height: 38px; object-fit: cover; width: 38px; }
   .fallback { align-items: center; background: #737373; color: white; display: flex; font-weight: 700; justify-content: center; }
-  .username { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .username { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
   .management { border-top: 1px solid color-mix(in srgb, CanvasText 18%, transparent); display: grid; gap: 10px; margin-top: 8px; padding-top: 10px; }
   .manage-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
   .manage-row { align-items: center; display: flex; gap: 6px; }
