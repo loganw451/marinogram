@@ -140,6 +140,23 @@ describe('FavouritesRepository', () => {
     await expect(repository.add('bad-name')).rejects.toBeInstanceOf(TypeError);
     expect(storage.setCalls).toBe(0);
   });
+
+  it('stores validated HTTPS avatar URLs and rejects unsafe ones', async () => {
+    await expect(
+      repository.add('alice', 'https://images.example/avatar.jpg'),
+    ).resolves.toEqual({
+      version: 1,
+      favourites: [
+        {
+          username: 'alice',
+          avatarUrl: 'https://images.example/avatar.jpg',
+        },
+      ],
+    });
+    await expect(
+      repository.add('bob', 'http://images.example/avatar.jpg'),
+    ).rejects.toBeInstanceOf(TypeError);
+  });
 });
 
 describe('normaliseUsername', () => {

@@ -31,7 +31,6 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   #observer: MutationObserver | undefined;
   #started = false;
   #domCheckScheduled = false;
-  #lastUrl = '';
   #originalPushState: History['pushState'] | undefined;
   #originalReplaceState: History['replaceState'] | undefined;
 
@@ -50,7 +49,6 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   start(): void {
     if (this.#started) return;
     this.#started = true;
-    this.#lastUrl = this.#window.location.href;
     this.#patchHistory();
     this.#window.addEventListener('popstate', this.#handlePopState);
 
@@ -107,14 +105,13 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
     this.#domCheckScheduled = true;
     this.#window.queueMicrotask(() => {
       this.#domCheckScheduled = false;
-      if (this.#started && this.#window.location.href !== this.#lastUrl) {
+      if (this.#started) {
         this.#recordNavigation('dom');
       }
     });
   }
 
   #recordNavigation(source: NavigationSource): void {
-    this.#lastUrl = this.#window.location.href;
     this.#emit(source);
   }
 

@@ -32,8 +32,9 @@ export class FavouritesRepository {
     return parseState(stored);
   }
 
-  async add(username: string): Promise<FavouritesState> {
+  async add(username: string, avatarUrl?: string): Promise<FavouritesState> {
     const normalisedUsername = normaliseUsername(username);
+    const validatedAvatarUrl = validateAvatarUrl(avatarUrl);
     const state = await this.get();
 
     if (
@@ -46,7 +47,10 @@ export class FavouritesRepository {
 
     return this.#save({
       ...state,
-      favourites: [...state.favourites, { username: normalisedUsername }],
+      favourites: [
+        ...state.favourites,
+        account(normalisedUsername, validatedAvatarUrl),
+      ],
     });
   }
 
@@ -155,7 +159,15 @@ function parseState(value: unknown): FavouritesState {
         );
       }
       seen.add(username);
-      return { username };
+      let avatarUrl: string | undefined;
+      try {
+        avatarUrl = validateAvatarUrl(candidate.avatarUrl);
+      } catch {
+        throw new InvalidFavouritesStateError(
+          `Favourite at index ${String(index)} has an invalid avatar URL`,
+        );
+      }
+      return account(username, avatarUrl);
     },
   );
 
@@ -175,6 +187,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function cloneState(state: FavouritesState): FavouritesState {
   return {
     version: state.version,
-    favourites: state.favourites.map(({ username }) => ({ username })),
+    favourites: state.favourites.map(({ username, avatarUrl }) =>
+      account(username, avatarUrl),
+    ),
   };
+}
+
+function validateAvatarUrl(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new TypeError('Avatar URL must be a string');
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TypeError('Avatar URL must be valid');
+  }
+  if (url.protocol !== 'https:') throw new TypeError('Avatar URL must use HTTPS');
+  return url.href;
+}
+
+function account(username: string, avatarUrl?: string): FavouriteAccount {
+  return avatarUrl === undefined ? { username } : { username, avatarUrl };
 }

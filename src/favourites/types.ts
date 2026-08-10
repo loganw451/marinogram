@@ -2,6 +2,7 @@ export const FAVOURITES_STATE_VERSION = 1 as const;
 
 export interface FavouriteAccountV1 {
   username: string;
+  avatarUrl?: string;
 }
 
 export type FavouriteAccount = FavouriteAccountV1;
