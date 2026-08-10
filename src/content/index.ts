@@ -1,1 +1,5 @@
-// Milestone 1 intentionally contains no Instagram UI or page interaction.
+import { BrowserNavigationAdapter } from './navigation';
+
+// Navigation is detected for later milestones; no Instagram UI is added here.
+const navigation = new BrowserNavigationAdapter();
+navigation.start();
