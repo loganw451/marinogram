@@ -28,7 +28,16 @@ export function ensureFavouritesBar({
   actions,
   confirmImport = () => window.confirm('Replace your current favourites?'),
 }: FavouritesBarOptions): HTMLElement | null {
-  const existing = document.getElementById(FAVOURITES_BAR_HOST_ID);
+  const main = document.querySelector(INSTAGRAM_SELECTORS.mainContent);
+  if (main === null) return null;
+
+  const hosts = Array.from(
+    document.querySelectorAll<HTMLElement>(`#${FAVOURITES_BAR_HOST_ID}`),
+  );
+  const existing = hosts.find((host) => main.contains(host)) ?? null;
+  for (const host of hosts) {
+    if (host !== existing) host.remove();
+  }
   if (existing !== null) {
     const signature = stateSignature(state);
     if (existing.dataset.stateSignature !== signature) {
@@ -41,9 +50,6 @@ export function ensureFavouritesBar({
     }
     return existing;
   }
-
-  const main = document.querySelector(INSTAGRAM_SELECTORS.mainContent);
-  if (main === null) return null;
 
   const host = document.createElement('div');
   host.id = FAVOURITES_BAR_HOST_ID;
@@ -86,6 +92,7 @@ function renderBar(
   header.append(title, controls);
 
   const list = element('div', 'accounts');
+  list.id = 'marinogram-account-list';
   list.hidden = state.collapsed;
   state.favourites.forEach((account, index) => {
     list.append(createAccountItem(account, index, navigate, actions));
@@ -97,6 +104,8 @@ function renderBar(
     confirmImport,
   );
   management.hidden = true;
+  collapse.setAttribute('aria-controls', list.id);
+  settings.setAttribute('aria-controls', management.id);
 
   collapse.addEventListener('click', () => {
     const collapsed = !list.hidden;
@@ -107,7 +116,10 @@ function renderBar(
       collapsed ? 'Expand favourites' : 'Collapse favourites',
     );
     collapse.textContent = collapsed ? '+' : '−';
-    if (actions !== undefined) void actions.setCollapsed(collapsed);
+    if (actions !== undefined) {
+      const error = management.querySelector<HTMLElement>('[role="alert"]');
+      if (error !== null) run(actions.setCollapsed(collapsed), error);
+    }
   });
   settings.addEventListener('click', () => {
     management.hidden = !management.hidden;
@@ -133,6 +145,7 @@ function createManagementPanel(
   confirmImport: () => boolean,
 ): HTMLElement {
   const panel = element('section', 'management');
+  panel.id = 'marinogram-management';
   panel.setAttribute('aria-label', 'Manage favourites');
   const error = element('p', 'error');
   error.setAttribute('role', 'alert');
@@ -247,16 +260,20 @@ function createAccountItem(
   });
 
   if (account.avatarUrl === undefined) {
-    const fallback = element('span', 'avatar fallback');
-    fallback.setAttribute('aria-hidden', 'true');
-    fallback.textContent = initials(account.username);
-    item.append(fallback);
+    item.append(createAvatarFallback(account.username));
   } else {
     const avatar = document.createElement('img');
     avatar.className = 'avatar';
     avatar.src = account.avatarUrl;
     avatar.alt = '';
     avatar.referrerPolicy = 'no-referrer';
+    avatar.addEventListener(
+      'error',
+      () => {
+        avatar.replaceWith(createAvatarFallback(account.username));
+      },
+      { once: true },
+    );
     item.append(avatar);
   }
 
@@ -267,6 +284,13 @@ function createAccountItem(
     navigate(`https://www.instagram.com/${account.username}/`);
   });
   return item;
+}
+
+function createAvatarFallback(username: string): HTMLSpanElement {
+  const fallback = element('span', 'avatar fallback');
+  fallback.setAttribute('aria-hidden', 'true');
+  fallback.textContent = initials(username);
+  return fallback;
 }
 
 function handleAccountKeydown(event: KeyboardEvent): void {
@@ -325,14 +349,14 @@ function run(operation: Promise<unknown>, error: HTMLElement): void {
 }
 
 const CSS = `
-  :host { display: block; color-scheme: light dark; font: 14px/1.3 system-ui, sans-serif; }
+  :host { color-scheme: light dark; display: block; font: 14px/1.3 system-ui, sans-serif; position: sticky; top: calc(60px + env(safe-area-inset-top, 0px)); z-index: 20; }
   * { box-sizing: border-box; }
-  .bar { background: Canvas; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent); color: CanvasText; padding: 8px 12px; }
+  .bar { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-top: 3px solid #e87500; box-shadow: 0 2px 8px color-mix(in srgb, CanvasText 10%, transparent); color: CanvasText; padding: 8px 12px; }
   .header { align-items: center; display: flex; justify-content: space-between; margin-bottom: 6px; }
   .title { font-size: 13px; }
   .controls { display: flex; gap: 4px; }
   button { background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; }
-  button:focus-visible { outline: 3px solid #0095f6; outline-offset: 2px; }
+  button:focus-visible { outline: 3px solid #e87500; outline-offset: 2px; }
   .control { border-radius: 6px; font-size: 18px; height: 30px; width: 30px; }
   .accounts { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 8px; }
   .account { align-items: center; border-radius: 8px; display: flex; flex: 0 0 auto; flex-direction: column; gap: 4px; min-width: 64px; padding: 4px; }
@@ -348,7 +372,7 @@ const CSS = `
   .add-form, .transfer-controls { align-items: end; display: flex; gap: 8px; }
   .field-label { display: grid; flex: 1; gap: 4px; }
   input, textarea { background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 40%, transparent); border-radius: 6px; color: CanvasText; font: inherit; padding: 7px; width: 100%; }
-  input:focus-visible, textarea:focus-visible { outline: 3px solid #0095f6; outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible { outline: 3px solid #e87500; outline-offset: 2px; }
   .error { color: #d30000; margin: 0; min-height: 1.3em; }
   [hidden] { display: none !important; }
 `;

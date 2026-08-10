@@ -4,6 +4,7 @@ import {
   FAVOURITES_STORAGE_KEY,
   FavouritesRepository,
   InvalidFavouritesStateError,
+  MAX_IMPORT_LENGTH,
   normaliseUsername,
 } from './repository';
 import {
@@ -127,6 +128,14 @@ describe('FavouritesRepository', () => {
       'case-insensitive duplicates',
       '{"version":1,"favourites":[{"username":"Alice"},{"username":"alice"}]}',
     ],
+    [
+      'an HTML-like username',
+      '{"version":1,"favourites":[{"username":"<img_src=x>"}]}',
+    ],
+    [
+      'an untrusted avatar host',
+      '{"version":1,"favourites":[{"username":"alice","avatarUrl":"https://tracker.example/a.jpg"}]}',
+    ],
   ])('rejects %s and preserves the previous stored state', async (_, input) => {
     await repository.add('existing');
     const previousValue = structuredClone(storage.value);
@@ -154,14 +163,14 @@ describe('FavouritesRepository', () => {
   it('stores validated HTTPS avatar URLs and rejects unsafe ones', async () => {
     await expect(
       repository.add('alice', {
-        avatarUrl: 'https://images.example/avatar.jpg',
+        avatarUrl: 'https://scontent.cdninstagram.com/avatar.jpg',
       }),
     ).resolves.toEqual({
       version: 1,
       favourites: [
         {
           username: 'alice',
-          avatarUrl: 'https://images.example/avatar.jpg',
+          avatarUrl: 'https://scontent.cdninstagram.com/avatar.jpg',
         },
       ],
       collapsed: false,
@@ -169,6 +178,11 @@ describe('FavouritesRepository', () => {
     await expect(
       repository.add('bob', {
         avatarUrl: 'http://images.example/avatar.jpg',
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      repository.add('bob', {
+        avatarUrl: 'https://tracker.example/avatar.jpg',
       }),
     ).rejects.toBeInstanceOf(TypeError);
   });
@@ -185,6 +199,52 @@ describe('FavouritesRepository', () => {
       favourites: [{ username: 'alice' }],
       collapsed: true,
     });
+  });
+
+  it('enriches an existing favourite without changing its order', async () => {
+    await repository.add('alice');
+    await repository.add('bob');
+    await expect(
+      repository.updateMetadata('alice', {
+        avatarUrl: 'https://scontent.cdninstagram.com/alice.jpg',
+        displayName: 'Alice Example',
+      }),
+    ).resolves.toEqual({
+      version: 1,
+      favourites: [
+        {
+          username: 'alice',
+          avatarUrl: 'https://scontent.cdninstagram.com/alice.jpg',
+          displayName: 'Alice Example',
+        },
+        { username: 'bob' },
+      ],
+      collapsed: false,
+    });
+    const writes = storage.setCalls;
+    await repository.updateMetadata('alice', {
+      avatarUrl: 'https://scontent.cdninstagram.com/alice.jpg',
+    });
+    expect(storage.setCalls).toBe(writes);
+  });
+
+  it('rejects oversized imports before parsing or writing', async () => {
+    await repository.add('existing');
+    const previousValue = structuredClone(storage.value);
+    await expect(repository.import(' '.repeat(MAX_IMPORT_LENGTH + 1))).rejects.toBeInstanceOf(
+      InvalidFavouritesStateError,
+    );
+    expect(storage.value).toEqual(previousValue);
+  });
+
+  it('rejects imports with an excessive number of accounts', async () => {
+    const favourites = Array.from({ length: 501 }, (_, index) => ({
+      username: `user${String(index)}`,
+    }));
+    await expect(
+      repository.import(JSON.stringify({ version: 1, favourites })),
+    ).rejects.toBeInstanceOf(InvalidFavouritesStateError);
+    expect(storage.setCalls).toBe(0);
   });
 });
 

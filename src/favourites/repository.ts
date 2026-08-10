@@ -1,11 +1,15 @@
 import {
   FAVOURITES_STATE_VERSION,
   type FavouriteAccount,
+  type FavouriteAccountMetadata,
   type FavouritesState,
 } from './types';
 import type { FavouritesStorage } from './storage';
+import { trustedInstagramAvatarUrl } from './avatar';
 
 export const FAVOURITES_STORAGE_KEY = 'favouritesState';
+export const MAX_FAVOURITES = 500;
+export const MAX_IMPORT_LENGTH = 1_000_000;
 
 const USERNAME_PATTERN = /^[a-z0-9._]{1,30}$/;
 
@@ -34,7 +38,7 @@ export class FavouritesRepository {
 
   async add(
     username: string,
-    metadata: { avatarUrl?: string; displayName?: string } = {},
+    metadata: FavouriteAccountMetadata = {},
   ): Promise<FavouritesState> {
     const normalisedUsername = normaliseUsername(username);
     const validatedAvatarUrl = validateAvatarUrl(metadata.avatarUrl);
@@ -92,6 +96,9 @@ export class FavouritesRepository {
   }
 
   async import(serialisedState: string): Promise<FavouritesState> {
+    if (serialisedState.length > MAX_IMPORT_LENGTH) {
+      throw new InvalidFavouritesStateError('Import is too large');
+    }
     let decoded: unknown;
     try {
       decoded = JSON.parse(serialisedState) as unknown;
@@ -112,6 +119,39 @@ export class FavouritesRepository {
     const state = await this.get();
     if (state.collapsed === collapsed) return state;
     return this.#save({ ...state, collapsed });
+  }
+
+  async updateMetadata(
+    username: string,
+    metadata: FavouriteAccountMetadata,
+  ): Promise<FavouritesState> {
+    const normalisedUsername = normaliseUsername(username);
+    const state = await this.get();
+    const index = state.favourites.findIndex(
+      (favourite) => favourite.username === normalisedUsername,
+    );
+    if (index < 0) return state;
+
+    const current = state.favourites[index];
+    if (current === undefined) return state;
+    const avatarUrl =
+      metadata.avatarUrl === undefined
+        ? current.avatarUrl
+        : validateAvatarUrl(metadata.avatarUrl);
+    const displayName =
+      metadata.displayName === undefined
+        ? current.displayName
+        : validateDisplayName(metadata.displayName);
+    if (
+      avatarUrl === current.avatarUrl &&
+      displayName === current.displayName
+    ) {
+      return state;
+    }
+
+    const favourites = [...state.favourites];
+    favourites[index] = account(normalisedUsername, avatarUrl, displayName);
+    return this.#save({ ...state, favourites });
   }
 
   async #save(state: FavouritesState): Promise<FavouritesState> {
@@ -147,6 +187,9 @@ function parseState(value: unknown): FavouritesState {
   }
   if (!Array.isArray(value.favourites)) {
     throw new InvalidFavouritesStateError('Favourites must be an array');
+  }
+  if (value.favourites.length > MAX_FAVOURITES) {
+    throw new InvalidFavouritesStateError('State contains too many favourites');
   }
 
   const seen = new Set<string>();
@@ -221,14 +264,11 @@ function cloneState(state: FavouritesState): FavouritesState {
 function validateAvatarUrl(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string') throw new TypeError('Avatar URL must be a string');
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new TypeError('Avatar URL must be valid');
+  const avatarUrl = trustedInstagramAvatarUrl(value);
+  if (avatarUrl === undefined) {
+    throw new TypeError('Avatar URL must use an Instagram image host');
   }
-  if (url.protocol !== 'https:') throw new TypeError('Avatar URL must use HTTPS');
-  return url.href;
+  return avatarUrl;
 }
 
 function validateDisplayName(value: unknown): string | undefined {

@@ -29,4 +29,4 @@ The unpacked extension is written to `dist/`.
 
 The extension currently requests only Chrome's `storage` permission. This will hold favourite-account data locally in later milestones. It does not request access to cookies, browsing history, messages, Instagram network traffic, or private APIs. The Instagram URL pattern in the manifest only controls where the inert content script is loaded.
 
-Placeholder icons are intentionally omitted: Chrome can load an unpacked extension without icon files, and avoiding them keeps this milestone minimal.
+The extension icons are derived from `sleeping_dormouse.png`, with transparent padding at Chrome's standard icon sizes.

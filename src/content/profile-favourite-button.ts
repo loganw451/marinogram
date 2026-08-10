@@ -1,5 +1,7 @@
 import { classifyInstagramUrl } from './page-context';
 import { INSTAGRAM_SELECTORS } from './selectors';
+import { trustedInstagramAvatarUrl } from '../favourites/avatar';
+import type { FavouriteAccountMetadata } from '../favourites/types';
 
 export const PROFILE_BUTTON_HOST_ID = 'marinogram-profile-favourite';
 
@@ -8,10 +10,7 @@ const toggleContexts = new WeakMap<
   Pick<ProfileFavouriteButtonOptions, 'onToggle'> & { metadata: ProfileMetadata }
 >();
 
-export interface ProfileMetadata {
-  displayName?: string;
-  avatarUrl?: string;
-}
+export type ProfileMetadata = FavouriteAccountMetadata;
 
 export interface ProfileFavouriteButtonOptions {
   document: Document;
@@ -33,7 +32,13 @@ export function ensureProfileFavouriteButton(
     username,
     options.profileUrl,
   );
-  const existing = document.getElementById(PROFILE_BUTTON_HOST_ID);
+  const hosts = Array.from(
+    document.querySelectorAll<HTMLElement>(`#${PROFILE_BUTTON_HOST_ID}`),
+  );
+  const existing = hosts.find((host) => header.contains(host)) ?? null;
+  for (const host of hosts) {
+    if (host !== existing) host.remove();
+  }
   if (existing !== null) {
     if (existing.dataset.username === username) {
       toggleContexts.set(existing, { onToggle: options.onToggle, metadata });
@@ -85,37 +90,48 @@ export function extractProfileMetadata(
   username: string,
   profileUrl: string,
 ): ProfileMetadata {
-  const canonicalUrl = contentOf(document, INSTAGRAM_SELECTORS.openGraphUrl);
-  if (canonicalUrl === undefined) return {};
-  const canonicalContext = classifyInstagramUrl(canonicalUrl);
   const requestedContext = classifyInstagramUrl(profileUrl);
-  if (
-    canonicalContext.kind !== 'profile' ||
-    requestedContext.kind !== 'profile' ||
-    canonicalContext.username !== username ||
-    requestedContext.username !== username
-  ) {
+  if (requestedContext.kind !== 'profile' || requestedContext.username !== username) {
     return {};
   }
 
   const metadata: ProfileMetadata = {};
-  const title = contentOf(document, INSTAGRAM_SELECTORS.openGraphTitle);
-  if (title !== undefined) {
-    const suffix = ` (@${username})`;
-    const suffixIndex = title.toLowerCase().indexOf(suffix.toLowerCase());
-    if (suffixIndex > 0) metadata.displayName = title.slice(0, suffixIndex).trim();
+  const canonicalUrl = contentOf(document, INSTAGRAM_SELECTORS.openGraphUrl);
+  const canonicalContext =
+    canonicalUrl === undefined ? undefined : classifyInstagramUrl(canonicalUrl);
+  if (canonicalContext?.kind === 'profile' && canonicalContext.username === username) {
+    const title = contentOf(document, INSTAGRAM_SELECTORS.openGraphTitle);
+    if (title !== undefined) {
+      const suffix = ` (@${username})`;
+      const suffixIndex = title.toLowerCase().indexOf(suffix.toLowerCase());
+      if (suffixIndex > 0) metadata.displayName = title.slice(0, suffixIndex).trim();
+    }
+
+    metadata.avatarUrl = trustedInstagramAvatarUrl(
+      contentOf(document, INSTAGRAM_SELECTORS.openGraphImage),
+    );
   }
 
-  const image = contentOf(document, INSTAGRAM_SELECTORS.openGraphImage);
-  if (image !== undefined) {
-    try {
-      const url = new URL(image);
-      if (url.protocol === 'https:') metadata.avatarUrl = url.href;
-    } catch {
-      // Optional metadata is omitted when Instagram supplies an invalid URL.
+  metadata.avatarUrl ??= profileHeaderAvatar(document, username);
+  return metadata;
+}
+
+function profileHeaderAvatar(
+  document: Document,
+  username: string,
+): string | undefined {
+  const normalisedUsername = username.toLowerCase();
+  const images = document.querySelectorAll<HTMLImageElement>(
+    INSTAGRAM_SELECTORS.profileHeaderImages,
+  );
+  for (const image of images) {
+    const label = image.alt.toLowerCase();
+    if (label.includes(normalisedUsername) && label.includes('profile picture')) {
+      const avatarUrl = trustedInstagramAvatarUrl(image.currentSrc || image.src);
+      if (avatarUrl !== undefined) return avatarUrl;
     }
   }
-  return metadata;
+  return undefined;
 }
 
 function updateButton(host: HTMLElement, isFavourite: boolean): void {

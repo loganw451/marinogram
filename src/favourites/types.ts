@@ -8,6 +8,11 @@ export interface FavouriteAccountV1 {
 
 export type FavouriteAccount = FavouriteAccountV1;
 
+export interface FavouriteAccountMetadata {
+  avatarUrl?: string;
+  displayName?: string;
+}
+
 export interface FavouritesStateV1 {
   version: typeof FAVOURITES_STATE_VERSION;
   favourites: FavouriteAccountV1[];

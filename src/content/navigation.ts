@@ -2,6 +2,7 @@ import {
   classifyInstagramUrl,
   type PageContext,
 } from './page-context';
+import { INSTAGRAM_SELECTORS } from './selectors';
 
 export type NavigationSource =
   | 'initial'
@@ -31,6 +32,8 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   #observer: MutationObserver | undefined;
   #started = false;
   #domCheckScheduled = false;
+  #lastUrl = '';
+  #generation = 0;
   #originalPushState: History['pushState'] | undefined;
   #originalReplaceState: History['replaceState'] | undefined;
 
@@ -49,13 +52,20 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   start(): void {
     if (this.#started) return;
     this.#started = true;
+    this.#generation += 1;
+    this.#lastUrl = this.#window.location.href;
     this.#patchHistory();
     this.#window.addEventListener('popstate', this.#handlePopState);
 
     const root = this.#document.documentElement;
     if (root !== null) {
-      const observer = new MutationObserver(() => {
-        this.#scheduleDomCheck();
+      const observer = new MutationObserver((records) => {
+        if (
+          this.#window.location.href !== this.#lastUrl ||
+          records.some(isRelevantMutation)
+        ) {
+          this.#scheduleDomCheck();
+        }
       });
       observer.observe(root, { childList: true, subtree: true });
       this.#observer = observer;
@@ -67,6 +77,8 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   stop(): void {
     if (!this.#started) return;
     this.#started = false;
+    this.#generation += 1;
+    this.#domCheckScheduled = false;
     this.#window.removeEventListener('popstate', this.#handlePopState);
     this.#observer?.disconnect();
     this.#observer = undefined;
@@ -103,7 +115,9 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   #scheduleDomCheck(): void {
     if (this.#domCheckScheduled) return;
     this.#domCheckScheduled = true;
+    const generation = this.#generation;
     this.#window.queueMicrotask(() => {
+      if (generation !== this.#generation) return;
       this.#domCheckScheduled = false;
       if (this.#started) {
         this.#recordNavigation('dom');
@@ -112,6 +126,7 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
   }
 
   #recordNavigation(source: NavigationSource): void {
+    this.#lastUrl = this.#window.location.href;
     this.#emit(source);
   }
 
@@ -124,4 +139,22 @@ export class BrowserNavigationAdapter implements NavigationAdapter {
     };
     for (const listener of this.#listeners) listener(event);
   }
+}
+
+function isRelevantMutation(record: MutationRecord): boolean {
+  return (
+    Array.from(record.addedNodes).some((node) =>
+      containsSelector(node, INSTAGRAM_SELECTORS.navigationContainers),
+    ) ||
+    Array.from(record.removedNodes).some((node) =>
+      containsSelector(node, '[data-marinogram-owned]'),
+    )
+  );
+}
+
+function containsSelector(node: Node, selector: string): boolean {
+  return (
+    node instanceof Element &&
+    (node.matches(selector) || node.querySelector(selector) !== null)
+  );
 }

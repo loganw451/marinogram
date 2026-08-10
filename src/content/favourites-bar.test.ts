@@ -48,6 +48,18 @@ describe('favourites bar', () => {
     expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
       ':focus-visible',
     );
+    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+      'position: sticky',
+    );
+    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+      'top: calc(60px + env(safe-area-inset-top, 0px))',
+    );
+    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+      'Canvas 94%, CanvasText 6%',
+    );
+    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+      'border-top: 3px solid #e87500',
+    );
   });
 
   it('renders stored order with avatars and initial fallbacks', () => {
@@ -63,6 +75,14 @@ describe('favourites bar', () => {
     expect(items[1]?.querySelector('img')?.src).toBe(
       'https://images.example/bob.jpg',
     );
+  });
+
+  it('falls back to initials when a stored avatar fails to load', () => {
+    const shadow = ensureFavouritesBar({ document, state: STATE })?.shadowRoot;
+    const bob = shadow?.querySelector<HTMLButtonElement>('[data-username="bob"]');
+    bob?.querySelector('img')?.dispatchEvent(new Event('error'));
+    expect(bob?.querySelector('img')).toBeNull();
+    expect(bob?.querySelector('.fallback')?.textContent).toBe('BO');
   });
 
   it('navigates to the selected account', () => {
@@ -88,6 +108,12 @@ describe('favourites bar', () => {
     shadow?.querySelector<HTMLButtonElement>(
       '[aria-label="Open favourites settings"]',
     )?.click();
+    const settings = shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Close favourites settings"]',
+    );
+    expect(settings?.getAttribute('aria-controls')).toBe(
+      shadow?.querySelector('.management')?.id,
+    );
     expect(settingsListener).toHaveBeenCalledOnce();
   });
 
@@ -122,6 +148,15 @@ describe('favourites bar', () => {
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
   });
 
+  it('removes duplicate hosts without duplicating the bar', () => {
+    const duplicate = document.createElement('div');
+    duplicate.id = FAVOURITES_BAR_HOST_ID;
+    document.body.append(duplicate);
+    const host = ensureFavouritesBar({ document, state: STATE });
+    expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
+    expect(host?.parentElement?.matches('main')).toBe(true);
+  });
+
   it('restores and persists collapsed state', () => {
     const barActions = actions();
     const host = ensureFavouritesBar({
@@ -134,6 +169,7 @@ describe('favourites bar', () => {
       '[aria-label="Expand favourites"]',
     );
     expect(list?.hidden).toBe(true);
+    expect(collapse?.getAttribute('aria-controls')).toBe(list?.id);
     collapse?.click();
     expect(barActions.setCollapsed).toHaveBeenCalledWith(false);
   });

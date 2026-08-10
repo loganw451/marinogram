@@ -56,7 +56,7 @@ describe('profile favourite button', () => {
     await vi.waitFor(() => {
       expect(onToggle).toHaveBeenCalledWith(true, {
         displayName: 'Alice Example',
-        avatarUrl: 'https://images.example/alice.jpg',
+        avatarUrl: 'https://scontent.cdninstagram.com/alice.jpg',
       });
       expect(button?.getAttribute('aria-pressed')).toBe('false');
     });
@@ -77,6 +77,39 @@ describe('profile favourite button', () => {
     await vi.waitFor(() => {
       expect(onToggle).toHaveBeenCalledWith(false, {});
     });
+  });
+
+  it('uses a reliably labelled profile-header avatar when metadata is absent', () => {
+    document.querySelectorAll('meta').forEach((meta) => meta.remove());
+    const image = document.createElement('img');
+    image.alt = "alice's profile picture";
+    image.src = 'https://scontent.cdninstagram.com/header-alice.jpg';
+    document.querySelector('header')?.prepend(image);
+
+    expect(
+      extractProfileMetadata(
+        document,
+        'alice',
+        'https://www.instagram.com/alice/',
+      ),
+    ).toEqual({
+      avatarUrl: 'https://scontent.cdninstagram.com/header-alice.jpg',
+    });
+  });
+
+  it('ignores a profile-header image labelled for another account', () => {
+    document.querySelectorAll('meta').forEach((meta) => meta.remove());
+    const image = document.createElement('img');
+    image.alt = "bob's profile picture";
+    image.src = 'https://scontent.cdninstagram.com/header-bob.jpg';
+    document.querySelector('header')?.prepend(image);
+    expect(
+      extractProfileMetadata(
+        document,
+        'alice',
+        'https://www.instagram.com/alice/',
+      ),
+    ).toEqual({});
   });
 
   it('rejects stale Open Graph metadata from a previous SPA route', () => {
@@ -108,6 +141,21 @@ describe('profile favourite button', () => {
     expect(oldHost?.isConnected).toBe(false);
     expect(newHost).not.toBe(oldHost);
     expect(document.querySelectorAll(`#${PROFILE_BUTTON_HOST_ID}`)).toHaveLength(1);
+  });
+
+  it('removes duplicate button hosts outside the current profile header', () => {
+    const duplicate = document.createElement('span');
+    duplicate.id = PROFILE_BUTTON_HOST_ID;
+    document.body.append(duplicate);
+    const host = ensureProfileFavouriteButton({
+      document,
+      username: 'alice',
+      profileUrl: 'https://www.instagram.com/alice/',
+      isFavourite: false,
+      onToggle: vi.fn(() => Promise.resolve(true)),
+    });
+    expect(document.querySelectorAll(`#${PROFILE_BUTTON_HOST_ID}`)).toHaveLength(1);
+    expect(document.querySelector('header')?.contains(host ?? null)).toBe(true);
   });
 
   it('does not insert on a fixture without a profile header', () => {

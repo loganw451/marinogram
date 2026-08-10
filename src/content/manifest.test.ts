@@ -17,4 +17,13 @@ describe('extension manifest', () => {
       },
     ]);
   });
+
+  it('declares the sleeping-dormouse app icon at standard Chrome sizes', () => {
+    expect(manifest.icons).toEqual({
+      16: 'icons/icon-16.png',
+      32: 'icons/icon-32.png',
+      48: 'icons/icon-48.png',
+      128: 'icons/icon-128.png',
+    });
+  });
 });

@@ -7,9 +7,11 @@ import { FavouritesRepository } from '../favourites/repository';
 import { createChromeStorageAdapter } from '../favourites/storage';
 import {
   ensureProfileFavouriteButton,
+  extractProfileMetadata,
   removeProfileFavouriteButton,
 } from './profile-favourite-button';
 import type { NavigationEvent } from './navigation';
+import { ensurePostFavouriteButtons } from './post-favourite-button';
 
 const repository = new FavouritesRepository(
   createChromeStorageAdapter(chrome.storage.local),
@@ -43,15 +45,22 @@ navigation.subscribe((event) => {
 navigation.start();
 
 async function renderForNavigation(event: NavigationEvent): Promise<void> {
-  const state = await repository.get();
-  renderBarState(state);
+  let state = await repository.get();
 
   if (event.context.kind !== 'profile') {
+    renderBarState(state);
+    renderPostButtons(state);
     removeProfileFavouriteButton(document);
     return;
   }
 
   const username = event.context.username;
+  const metadata = extractProfileMetadata(document, username, event.url);
+  if (state.favourites.some((favourite) => favourite.username === username)) {
+    state = await repository.updateMetadata(username, metadata);
+  }
+  renderBarState(state);
+  renderPostButtons(state);
   ensureProfileFavouriteButton({
     document,
     username,
@@ -71,4 +80,24 @@ async function renderForNavigation(event: NavigationEvent): Promise<void> {
 
 function renderBarState(state: Awaited<ReturnType<typeof repository.get>>): void {
   ensureFavouritesBar({ document, state, actions: barActions });
+}
+
+function renderPostButtons(
+  state: Awaited<ReturnType<typeof repository.get>>,
+): void {
+  ensurePostFavouriteButtons({
+    document,
+    state,
+    async onToggle(username, isFavourite, avatarUrl) {
+      const nextState = isFavourite
+        ? await repository.remove(username)
+        : await repository.add(
+            username,
+            avatarUrl === undefined ? {} : { avatarUrl },
+          );
+      renderBarState(nextState);
+      renderPostButtons(nextState);
+      return !isFavourite;
+    },
+  });
 }
