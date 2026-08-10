@@ -8,12 +8,25 @@ export interface FavouritesBarOptions {
   document: Document;
   state: FavouritesState;
   navigate?: (url: string) => void;
+  actions?: FavouritesBarActions;
+  confirmImport?: () => boolean;
+}
+
+export interface FavouritesBarActions {
+  reorder(fromIndex: number, toIndex: number): Promise<void>;
+  remove(username: string): Promise<void>;
+  add(username: string): Promise<void>;
+  import(serialisedState: string): Promise<void>;
+  export(): Promise<string>;
+  setCollapsed(collapsed: boolean): Promise<void>;
 }
 
 export function ensureFavouritesBar({
   document,
   state,
   navigate = (url) => window.location.assign(url),
+  actions,
+  confirmImport = () => window.confirm('Replace your current favourites?'),
 }: FavouritesBarOptions): HTMLElement | null {
   const existing = document.getElementById(FAVOURITES_BAR_HOST_ID);
   if (existing !== null) {
@@ -22,7 +35,7 @@ export function ensureFavouritesBar({
       const shadow = existing.shadowRoot;
       if (shadow !== null) {
         shadow.replaceChildren();
-        renderBar(shadow, state, navigate);
+        renderBar(shadow, state, navigate, actions, confirmImport);
         existing.dataset.stateSignature = signature;
       }
     }
@@ -36,7 +49,7 @@ export function ensureFavouritesBar({
   host.id = FAVOURITES_BAR_HOST_ID;
   host.setAttribute('data-marinogram-owned', '');
   const shadow = host.attachShadow({ mode: 'open' });
-  renderBar(shadow, state, navigate);
+  renderBar(shadow, state, navigate, actions, confirmImport);
   host.dataset.stateSignature = stateSignature(state);
   main.prepend(host);
   return host;
@@ -46,6 +59,8 @@ function renderBar(
   shadow: ShadowRoot,
   state: FavouritesState,
   navigate: (url: string) => void,
+  actions: FavouritesBarActions | undefined,
+  confirmImport: () => boolean,
 ): void {
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -59,17 +74,29 @@ function renderBar(
 
   const controls = element('div', 'controls');
   const collapse = button('Collapse favourites', 'control');
-  collapse.textContent = '−';
-  collapse.setAttribute('aria-expanded', 'true');
+  collapse.textContent = state.collapsed ? '+' : '−';
+  collapse.setAttribute('aria-expanded', String(!state.collapsed));
+  collapse.setAttribute(
+    'aria-label',
+    state.collapsed ? 'Expand favourites' : 'Collapse favourites',
+  );
   const settings = button('Open favourites settings', 'control');
   settings.textContent = '⚙';
   controls.append(collapse, settings);
   header.append(title, controls);
 
   const list = element('div', 'accounts');
-  for (const account of state.favourites) {
-    list.append(createAccountItem(account, navigate));
-  }
+  list.hidden = state.collapsed;
+  state.favourites.forEach((account, index) => {
+    list.append(createAccountItem(account, index, navigate, actions));
+  });
+
+  const management = createManagementPanel(
+    state,
+    actions,
+    confirmImport,
+  );
+  management.hidden = true;
 
   collapse.addEventListener('click', () => {
     const collapsed = !list.hidden;
@@ -80,24 +107,144 @@ function renderBar(
       collapsed ? 'Expand favourites' : 'Collapse favourites',
     );
     collapse.textContent = collapsed ? '+' : '−';
+    if (actions !== undefined) void actions.setCollapsed(collapsed);
   });
   settings.addEventListener('click', () => {
+    management.hidden = !management.hidden;
+    settings.setAttribute('aria-expanded', String(!management.hidden));
+    settings.setAttribute(
+      'aria-label',
+      management.hidden ? 'Open favourites settings' : 'Close favourites settings',
+    );
     shadow.host.dispatchEvent(
       new CustomEvent(OPEN_SETTINGS_EVENT, { bubbles: true, composed: true }),
     );
   });
+  settings.setAttribute('aria-expanded', 'false');
   list.addEventListener('keydown', handleAccountKeydown);
 
-  bar.append(header, list);
+  bar.append(header, list, management);
   shadow.append(style, bar);
+}
+
+function createManagementPanel(
+  state: FavouritesState,
+  actions: FavouritesBarActions | undefined,
+  confirmImport: () => boolean,
+): HTMLElement {
+  const panel = element('section', 'management');
+  panel.setAttribute('aria-label', 'Manage favourites');
+  const error = element('p', 'error');
+  error.setAttribute('role', 'alert');
+
+  const rows = element('ol', 'manage-list');
+  state.favourites.forEach((account, index) => {
+    const row = element('li', 'manage-row');
+    const name = element('span', 'manage-name');
+    name.textContent = `@${account.username}`;
+    const moveLeft = button(`Move @${account.username} left`, 'small-action');
+    moveLeft.textContent = '←';
+    moveLeft.disabled = index === 0 || actions === undefined;
+    const moveRight = button(`Move @${account.username} right`, 'small-action');
+    moveRight.textContent = '→';
+    moveRight.disabled = index === state.favourites.length - 1 || actions === undefined;
+    const remove = button(`Delete @${account.username}`, 'small-action danger');
+    remove.textContent = 'Delete';
+    remove.disabled = actions === undefined;
+    moveLeft.addEventListener('click', () => {
+      if (actions !== undefined) run(actions.reorder(index, index - 1), error);
+    });
+    moveRight.addEventListener('click', () => {
+      if (actions !== undefined) run(actions.reorder(index, index + 1), error);
+    });
+    remove.addEventListener('click', () => {
+      if (actions !== undefined) run(actions.remove(account.username), error);
+    });
+    row.append(name, moveLeft, moveRight, remove);
+    rows.append(row);
+  });
+
+  const addForm = element('form', 'add-form');
+  const addLabel = element('label', 'field-label');
+  addLabel.textContent = 'Add username';
+  const addInput = document.createElement('input');
+  addInput.name = 'username';
+  addInput.required = true;
+  addInput.autocomplete = 'off';
+  addInput.pattern = '[A-Za-z0-9._]{1,30}';
+  const addButton = button('Add username to favourites', 'primary-action');
+  addButton.textContent = 'Add';
+  addButton.disabled = actions === undefined;
+  addLabel.append(addInput);
+  addForm.append(addLabel, addButton);
+  addForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (actions !== undefined && addForm.reportValidity()) {
+      run(actions.add(addInput.value), error);
+    }
+  });
+
+  const transferLabel = element('label', 'field-label');
+  transferLabel.textContent = 'Favourites JSON';
+  const transfer = document.createElement('textarea');
+  transfer.rows = 6;
+  transferLabel.append(transfer);
+  const transferControls = element('div', 'transfer-controls');
+  const importButton = button('Import favourites JSON', 'primary-action');
+  importButton.textContent = 'Import';
+  importButton.disabled = actions === undefined;
+  const exportButton = button('Export favourites JSON', 'primary-action');
+  exportButton.textContent = 'Export';
+  exportButton.disabled = actions === undefined;
+  importButton.addEventListener('click', () => {
+    if (actions !== undefined && confirmImport()) {
+      run(actions.import(transfer.value), error);
+    }
+  });
+  exportButton.addEventListener('click', () => {
+    if (actions !== undefined) {
+      run(
+        actions.export().then((json) => {
+          transfer.value = json;
+          transfer.focus();
+          transfer.select();
+        }),
+        error,
+      );
+    }
+  });
+  transferControls.append(importButton, exportButton);
+
+  panel.append(rows, addForm, transferLabel, transferControls, error);
+  return panel;
 }
 
 function createAccountItem(
   account: FavouriteAccount,
+  index: number,
   navigate: (url: string) => void,
+  actions: FavouritesBarActions | undefined,
 ): HTMLButtonElement {
   const item = button(`Open @${account.username}`, 'account');
   item.dataset.username = account.username;
+  item.draggable = actions !== undefined;
+  item.addEventListener('dragstart', (event) => {
+    event.dataTransfer?.setData('text/plain', String(index));
+  });
+  item.addEventListener('dragover', (event) => {
+    if (actions !== undefined) event.preventDefault();
+  });
+  item.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const fromIndex = Number(event.dataTransfer?.getData('text/plain'));
+    if (
+      actions !== undefined &&
+      Number.isInteger(fromIndex) &&
+      fromIndex !== index
+    ) {
+      void actions.reorder(fromIndex, index);
+    }
+  });
 
   if (account.avatarUrl === undefined) {
     const fallback = element('span', 'avatar fallback');
@@ -170,6 +317,13 @@ function button(label: string, className: string): HTMLButtonElement {
   return node;
 }
 
+function run(operation: Promise<unknown>, error: HTMLElement): void {
+  error.textContent = '';
+  void operation.catch((reason: unknown) => {
+    error.textContent = reason instanceof Error ? reason.message : 'Operation failed';
+  });
+}
+
 const CSS = `
   :host { display: block; color-scheme: light dark; font: 14px/1.3 system-ui, sans-serif; }
   * { box-sizing: border-box; }
@@ -185,9 +339,20 @@ const CSS = `
   .avatar { border-radius: 50%; height: 48px; object-fit: cover; width: 48px; }
   .fallback { align-items: center; background: #737373; color: white; display: flex; font-weight: 700; justify-content: center; }
   .username { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .management { border-top: 1px solid color-mix(in srgb, CanvasText 18%, transparent); display: grid; gap: 10px; margin-top: 8px; padding-top: 10px; }
+  .manage-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+  .manage-row { align-items: center; display: flex; gap: 6px; }
+  .manage-name { margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; }
+  .small-action, .primary-action { border: 1px solid currentColor; border-radius: 6px; padding: 5px 8px; }
+  .danger { color: #d30000; }
+  .add-form, .transfer-controls { align-items: end; display: flex; gap: 8px; }
+  .field-label { display: grid; flex: 1; gap: 4px; }
+  input, textarea { background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 40%, transparent); border-radius: 6px; color: CanvasText; font: inherit; padding: 7px; width: 100%; }
+  input:focus-visible, textarea:focus-visible { outline: 3px solid #0095f6; outline-offset: 2px; }
+  .error { color: #d30000; margin: 0; min-height: 1.3em; }
   [hidden] { display: none !important; }
 `;
 
 function stateSignature(state: FavouritesState): string {
-  return JSON.stringify(state.favourites);
+  return JSON.stringify([state.favourites, state.collapsed]);
 }

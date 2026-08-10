@@ -11,6 +11,7 @@ export type FavouriteAccount = FavouriteAccountV1;
 export interface FavouritesStateV1 {
   version: typeof FAVOURITES_STATE_VERSION;
   favourites: FavouriteAccountV1[];
+  collapsed: boolean;
 }
 
 export type FavouritesState = FavouritesStateV1;

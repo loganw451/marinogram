@@ -108,6 +108,12 @@ export class FavouritesRepository {
     return JSON.stringify(await this.get(), null, 2);
   }
 
+  async setCollapsed(collapsed: boolean): Promise<FavouritesState> {
+    const state = await this.get();
+    if (state.collapsed === collapsed) return state;
+    return this.#save({ ...state, collapsed });
+  }
+
   async #save(state: FavouritesState): Promise<FavouritesState> {
     await this.#storage.set(FAVOURITES_STORAGE_KEY, state);
     return cloneState(state);
@@ -125,7 +131,11 @@ export function normaliseUsername(username: string): string {
 }
 
 function emptyState(): FavouritesState {
-  return { version: FAVOURITES_STATE_VERSION, favourites: [] };
+  return {
+    version: FAVOURITES_STATE_VERSION,
+    favourites: [],
+    collapsed: false,
+  };
 }
 
 function parseState(value: unknown): FavouritesState {
@@ -177,7 +187,15 @@ function parseState(value: unknown): FavouritesState {
     },
   );
 
-  return { version: FAVOURITES_STATE_VERSION, favourites };
+  if (value.collapsed !== undefined && typeof value.collapsed !== 'boolean') {
+    throw new InvalidFavouritesStateError('Collapsed state must be a boolean');
+  }
+
+  return {
+    version: FAVOURITES_STATE_VERSION,
+    favourites,
+    collapsed: value.collapsed ?? false,
+  };
 }
 
 function assertValidIndex(index: number, length: number, name: string): void {
@@ -196,6 +214,7 @@ function cloneState(state: FavouritesState): FavouritesState {
     favourites: state.favourites.map(({ username, avatarUrl, displayName }) =>
       account(username, avatarUrl, displayName),
     ),
+    collapsed: state.collapsed,
   };
 }
 

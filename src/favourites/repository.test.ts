@@ -39,6 +39,7 @@ describe('FavouritesRepository', () => {
     await expect(repository.get()).resolves.toEqual({
       version: 1,
       favourites: [],
+      collapsed: false,
     });
   });
 
@@ -47,6 +48,7 @@ describe('FavouritesRepository', () => {
     await expect(repository.add('BOB_2')).resolves.toEqual({
       version: 1,
       favourites: [{ username: 'alice.smith' }, { username: 'bob_2' }],
+      collapsed: false,
     });
   });
 
@@ -57,6 +59,7 @@ describe('FavouritesRepository', () => {
     await expect(repository.add('ALICE')).resolves.toEqual({
       version: 1,
       favourites: [{ username: 'alice' }],
+      collapsed: false,
     });
     expect(storage.setCalls).toBe(writesAfterFirstAdd);
   });
@@ -67,6 +70,7 @@ describe('FavouritesRepository', () => {
     await expect(repository.remove('ALICE')).resolves.toEqual({
       version: 1,
       favourites: [{ username: 'bob' }],
+      collapsed: false,
     });
     const writesAfterRemove = storage.setCalls;
     await repository.remove('missing');
@@ -84,6 +88,7 @@ describe('FavouritesRepository', () => {
         { username: 'three' },
         { username: 'one' },
       ],
+      collapsed: false,
     });
     await expect(repository.reorder(-1, 0)).rejects.toBeInstanceOf(RangeError);
     await expect(repository.reorder(0, 3)).rejects.toBeInstanceOf(RangeError);
@@ -101,6 +106,7 @@ describe('FavouritesRepository', () => {
     expect(JSON.parse(await repository.export())).toEqual({
       version: 1,
       favourites: [{ username: 'alice' }, { username: 'bob' }],
+      collapsed: false,
     });
   });
 
@@ -109,6 +115,10 @@ describe('FavouritesRepository', () => {
     ['a non-object', 'null'],
     ['an unsupported version', '{"version":2,"favourites":[]}'],
     ['a missing list', '{"version":1}'],
+    [
+      'an invalid collapsed state',
+      '{"version":1,"favourites":[],"collapsed":"yes"}',
+    ],
     [
       'an invalid account',
       '{"version":1,"favourites":[{"username":"bad-name"}]}',
@@ -154,12 +164,27 @@ describe('FavouritesRepository', () => {
           avatarUrl: 'https://images.example/avatar.jpg',
         },
       ],
+      collapsed: false,
     });
     await expect(
       repository.add('bob', {
         avatarUrl: 'http://images.example/avatar.jpg',
       }),
     ).rejects.toBeInstanceOf(TypeError);
+  });
+
+  it('persists collapsed state without changing the favourites', async () => {
+    await repository.add('alice');
+    await expect(repository.setCollapsed(true)).resolves.toEqual({
+      version: 1,
+      favourites: [{ username: 'alice' }],
+      collapsed: true,
+    });
+    await expect(repository.get()).resolves.toEqual({
+      version: 1,
+      favourites: [{ username: 'alice' }],
+      collapsed: true,
+    });
   });
 });
 

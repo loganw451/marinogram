@@ -17,7 +17,19 @@ const STATE: FavouritesState = {
     { username: 'bob', avatarUrl: 'https://images.example/bob.jpg' },
     { username: 'carol' },
   ],
+  collapsed: false,
 };
+
+function actions() {
+  return {
+    reorder: vi.fn(() => Promise.resolve()),
+    remove: vi.fn(() => Promise.resolve()),
+    add: vi.fn(() => Promise.resolve()),
+    import: vi.fn(() => Promise.resolve()),
+    export: vi.fn(() => Promise.resolve('{"version":1}')),
+    setCollapsed: vi.fn(() => Promise.resolve()),
+  };
+}
 
 describe('favourites bar', () => {
   beforeEach(() => {
@@ -108,5 +120,99 @@ describe('favourites bar', () => {
     expect(oldHost?.isConnected).toBe(false);
     expect(newHost).not.toBe(oldHost);
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
+  });
+
+  it('restores and persists collapsed state', () => {
+    const barActions = actions();
+    const host = ensureFavouritesBar({
+      document,
+      state: { ...STATE, collapsed: true },
+      actions: barActions,
+    });
+    const list = host?.shadowRoot?.querySelector<HTMLElement>('.accounts');
+    const collapse = host?.shadowRoot?.querySelector<HTMLButtonElement>(
+      '[aria-label="Expand favourites"]',
+    );
+    expect(list?.hidden).toBe(true);
+    collapse?.click();
+    expect(barActions.setCollapsed).toHaveBeenCalledWith(false);
+  });
+
+  it('provides keyboard-accessible move and delete controls', () => {
+    const barActions = actions();
+    const shadow = ensureFavouritesBar({
+      document,
+      state: STATE,
+      actions: barActions,
+    })?.shadowRoot;
+    shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Open favourites settings"]',
+    )?.click();
+    shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Move @alice.smith right"]',
+    )?.click();
+    shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Delete @bob"]',
+    )?.click();
+
+    expect(barActions.reorder).toHaveBeenCalledWith(0, 1);
+    expect(barActions.remove).toHaveBeenCalledWith('bob');
+  });
+
+  it('supports drag-and-drop ordering', () => {
+    const barActions = actions();
+    const shadow = ensureFavouritesBar({
+      document,
+      state: STATE,
+      actions: barActions,
+    })?.shadowRoot;
+    const target = shadow?.querySelector<HTMLButtonElement>(
+      '[data-username="carol"]',
+    );
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', {
+      value: { getData: () => '0' },
+    });
+    target?.dispatchEvent(drop);
+    expect(barActions.reorder).toHaveBeenCalledWith(0, 2);
+  });
+
+  it('supports manual add, confirmed import, and export', async () => {
+    const barActions = actions();
+    const confirmImport = vi
+      .fn<() => boolean>()
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const shadow = ensureFavouritesBar({
+      document,
+      state: STATE,
+      actions: barActions,
+      confirmImport,
+    })?.shadowRoot;
+    shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Open favourites settings"]',
+    )?.click();
+    const input = shadow?.querySelector<HTMLInputElement>('input[name="username"]');
+    const form = shadow?.querySelector<HTMLFormElement>('form');
+    if (input !== undefined && input !== null) input.value = 'new_user';
+    form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(barActions.add).toHaveBeenCalledWith('new_user');
+
+    const textarea = shadow?.querySelector<HTMLTextAreaElement>('textarea');
+    if (textarea !== undefined && textarea !== null) textarea.value = '{"version":1}';
+    const importButton = shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Import favourites JSON"]',
+    );
+    importButton?.click();
+    expect(barActions.import).not.toHaveBeenCalled();
+    importButton?.click();
+    expect(barActions.import).toHaveBeenCalledWith('{"version":1}');
+
+    shadow?.querySelector<HTMLButtonElement>(
+      '[aria-label="Export favourites JSON"]',
+    )?.click();
+    await vi.waitFor(() => {
+      expect(textarea?.value).toBe('{"version":1}');
+    });
   });
 });
