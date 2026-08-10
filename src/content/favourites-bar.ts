@@ -16,7 +16,18 @@ export function ensureFavouritesBar({
   navigate = (url) => window.location.assign(url),
 }: FavouritesBarOptions): HTMLElement | null {
   const existing = document.getElementById(FAVOURITES_BAR_HOST_ID);
-  if (existing !== null) return existing;
+  if (existing !== null) {
+    const signature = stateSignature(state);
+    if (existing.dataset.stateSignature !== signature) {
+      const shadow = existing.shadowRoot;
+      if (shadow !== null) {
+        shadow.replaceChildren();
+        renderBar(shadow, state, navigate);
+        existing.dataset.stateSignature = signature;
+      }
+    }
+    return existing;
+  }
 
   const main = document.querySelector(INSTAGRAM_SELECTORS.mainContent);
   if (main === null) return null;
@@ -26,6 +37,7 @@ export function ensureFavouritesBar({
   host.setAttribute('data-marinogram-owned', '');
   const shadow = host.attachShadow({ mode: 'open' });
   renderBar(shadow, state, navigate);
+  host.dataset.stateSignature = stateSignature(state);
   main.prepend(host);
   return host;
 }
@@ -175,3 +187,7 @@ const CSS = `
   .username { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   [hidden] { display: none !important; }
 `;
+
+function stateSignature(state: FavouritesState): string {
+  return JSON.stringify(state.favourites);
+}

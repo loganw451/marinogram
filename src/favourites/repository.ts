@@ -32,9 +32,13 @@ export class FavouritesRepository {
     return parseState(stored);
   }
 
-  async add(username: string, avatarUrl?: string): Promise<FavouritesState> {
+  async add(
+    username: string,
+    metadata: { avatarUrl?: string; displayName?: string } = {},
+  ): Promise<FavouritesState> {
     const normalisedUsername = normaliseUsername(username);
-    const validatedAvatarUrl = validateAvatarUrl(avatarUrl);
+    const validatedAvatarUrl = validateAvatarUrl(metadata.avatarUrl);
+    const validatedDisplayName = validateDisplayName(metadata.displayName);
     const state = await this.get();
 
     if (
@@ -49,7 +53,7 @@ export class FavouritesRepository {
       ...state,
       favourites: [
         ...state.favourites,
-        account(normalisedUsername, validatedAvatarUrl),
+        account(normalisedUsername, validatedAvatarUrl, validatedDisplayName),
       ],
     });
   }
@@ -160,14 +164,16 @@ function parseState(value: unknown): FavouritesState {
       }
       seen.add(username);
       let avatarUrl: string | undefined;
+      let displayName: string | undefined;
       try {
         avatarUrl = validateAvatarUrl(candidate.avatarUrl);
+        displayName = validateDisplayName(candidate.displayName);
       } catch {
         throw new InvalidFavouritesStateError(
-          `Favourite at index ${String(index)} has an invalid avatar URL`,
+          `Favourite at index ${String(index)} has invalid optional metadata`,
         );
       }
-      return account(username, avatarUrl);
+      return account(username, avatarUrl, displayName);
     },
   );
 
@@ -187,8 +193,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function cloneState(state: FavouritesState): FavouritesState {
   return {
     version: state.version,
-    favourites: state.favourites.map(({ username, avatarUrl }) =>
-      account(username, avatarUrl),
+    favourites: state.favourites.map(({ username, avatarUrl, displayName }) =>
+      account(username, avatarUrl, displayName),
     ),
   };
 }
@@ -206,6 +212,24 @@ function validateAvatarUrl(value: unknown): string | undefined {
   return url.href;
 }
 
-function account(username: string, avatarUrl?: string): FavouriteAccount {
-  return avatarUrl === undefined ? { username } : { username, avatarUrl };
+function validateDisplayName(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new TypeError('Display name must be a string');
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 150) {
+    throw new TypeError('Display name must contain 1–150 characters');
+  }
+  return trimmed;
+}
+
+function account(
+  username: string,
+  avatarUrl?: string,
+  displayName?: string,
+): FavouriteAccount {
+  return {
+    username,
+    ...(avatarUrl === undefined ? {} : { avatarUrl }),
+    ...(displayName === undefined ? {} : { displayName }),
+  };
 }

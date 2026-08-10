@@ -143,7 +143,9 @@ describe('FavouritesRepository', () => {
 
   it('stores validated HTTPS avatar URLs and rejects unsafe ones', async () => {
     await expect(
-      repository.add('alice', 'https://images.example/avatar.jpg'),
+      repository.add('alice', {
+        avatarUrl: 'https://images.example/avatar.jpg',
+      }),
     ).resolves.toEqual({
       version: 1,
       favourites: [
@@ -154,7 +156,9 @@ describe('FavouritesRepository', () => {
       ],
     });
     await expect(
-      repository.add('bob', 'http://images.example/avatar.jpg'),
+      repository.add('bob', {
+        avatarUrl: 'http://images.example/avatar.jpg',
+      }),
     ).rejects.toBeInstanceOf(TypeError);
   });
 });
