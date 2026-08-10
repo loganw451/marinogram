@@ -1,0 +1,14 @@
+export const FAVOURITES_STATE_VERSION = 1 as const;
+
+export interface FavouriteAccountV1 {
+  username: string;
+}
+
+export type FavouriteAccount = FavouriteAccountV1;
+
+export interface FavouritesStateV1 {
+  version: typeof FAVOURITES_STATE_VERSION;
+  favourites: FavouriteAccountV1[];
+}
+
+export type FavouritesState = FavouritesStateV1;
