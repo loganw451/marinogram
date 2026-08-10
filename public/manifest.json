@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Marinogram",
+  "version": "0.1.0",
+  "description": "A privacy-focused favourite-account bar for Instagram.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.instagram.com/*"],
+      "js": ["content.js"]
+    }
+  ]
+}
