@@ -1,10 +1,16 @@
 import { BrowserNavigationAdapter } from './navigation';
 import {
   ensureFavouritesBar,
+  ensureRecoveryBar,
+  showBarNotice,
   type FavouritesBarActions,
 } from './favourites-bar';
-import { FavouritesRepository } from '../favourites/repository';
+import {
+  FavouritesRepository,
+  InvalidFavouritesStateError,
+} from '../favourites/repository';
 import { createChromeStorageAdapter } from '../favourites/storage';
+import { createCrossTabWriteLock } from '../favourites/write-lock';
 import {
   ensureProfileFavouriteButton,
   extractProfileMetadata,
@@ -12,9 +18,11 @@ import {
 } from './profile-favourite-button';
 import type { NavigationEvent } from './navigation';
 import { ensurePostFavouriteButtons } from './post-favourite-button';
+import { removeStaleHosts } from './shadow';
 
 const repository = new FavouritesRepository(
   createChromeStorageAdapter(chrome.storage.local),
+  createCrossTabWriteLock(navigator.locks),
 );
 const navigation = new BrowserNavigationAdapter();
 const barActions: FavouritesBarActions = {
@@ -39,9 +47,20 @@ const barActions: FavouritesBarActions = {
 };
 navigation.subscribe((event) => {
   void renderForNavigation(event).catch((error: unknown) => {
+    if (error instanceof InvalidFavouritesStateError) {
+      ensureRecoveryBar({
+        document,
+        actions: {
+          import: (serialisedState) => barActions.import(serialisedState),
+          exportRaw: () => repository.exportRaw(),
+        },
+      });
+      return;
+    }
     console.error('Marinogram could not render', error);
   });
 });
+removeStaleHosts(document);
 navigation.start();
 
 async function renderForNavigation(event: NavigationEvent): Promise<void> {
@@ -68,13 +87,14 @@ async function renderForNavigation(event: NavigationEvent): Promise<void> {
     isFavourite: state.favourites.some(
       (favourite) => favourite.username === username,
     ),
-    async onToggle(isFavourite, metadata) {
-      const nextState = isFavourite
-        ? await repository.remove(username)
-        : await repository.add(username, metadata);
-      renderBarState(nextState);
-      return !isFavourite;
-    },
+    onToggle: (isFavourite, metadata) =>
+      toggleWithNotice(isFavourite, async () => {
+        renderBarState(
+          isFavourite
+            ? await repository.remove(username)
+            : await repository.add(username, metadata),
+        );
+      }),
   });
 }
 
@@ -88,16 +108,34 @@ function renderPostButtons(
   ensurePostFavouriteButtons({
     document,
     state,
-    async onToggle(username, isFavourite, avatarUrl) {
-      const nextState = isFavourite
-        ? await repository.remove(username)
-        : await repository.add(
-            username,
-            avatarUrl === undefined ? {} : { avatarUrl },
-          );
-      renderBarState(nextState);
-      renderPostButtons(nextState);
-      return !isFavourite;
-    },
+    onToggle: (username, isFavourite, avatarUrl) =>
+      toggleWithNotice(isFavourite, async () => {
+        const nextState = isFavourite
+          ? await repository.remove(username)
+          : await repository.add(
+              username,
+              avatarUrl === undefined ? {} : { avatarUrl },
+            );
+        renderBarState(nextState);
+        renderPostButtons(nextState);
+      }),
   });
+}
+
+/** Resolves to the star's new state, reporting failures (such as the limit). */
+async function toggleWithNotice(
+  isFavourite: boolean,
+  toggle: () => Promise<void>,
+): Promise<boolean> {
+  showBarNotice(document, '');
+  try {
+    await toggle();
+    return !isFavourite;
+  } catch (error) {
+    showBarNotice(
+      document,
+      error instanceof Error ? error.message : 'Operation failed',
+    );
+    return isFavourite;
+  }
 }

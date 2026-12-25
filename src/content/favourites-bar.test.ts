@@ -9,6 +9,7 @@ import {
   OPEN_SETTINGS_EVENT,
 } from './favourites-bar';
 import type { FavouritesState } from '../favourites/types';
+import { removeStaleHosts, shadowRootOf } from './shadow';
 
 const STATE: FavouritesState = {
   version: 1,
@@ -43,23 +44,23 @@ describe('favourites bar', () => {
     expect(first).toBe(second);
     expect(first?.parentElement).toBe(document.body);
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
-    expect(first?.shadowRoot).not.toBeNull();
-    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+    expect(shadowRootOf(first)).toBeDefined();
+    expect(shadowRootOf(first)?.querySelector('style')?.textContent).toContain(
       ':focus-visible',
     );
-    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+    expect(shadowRootOf(first)?.querySelector('style')?.textContent).toContain(
       'position: fixed',
     );
-    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+    expect(shadowRootOf(first)?.querySelector('style')?.textContent).toContain(
       'Canvas 94%, CanvasText 6%',
     );
-    expect(first?.shadowRoot?.querySelector('style')?.textContent).toContain(
+    expect(shadowRootOf(first)?.querySelector('style')?.textContent).toContain(
       'border-left: 4px solid #e87500',
     );
   });
 
   it('renders stored order with avatars and initial fallbacks', () => {
-    const shadow = ensureFavouritesBar({ document, state: STATE })?.shadowRoot;
+    const shadow = shadowRootOf(ensureFavouritesBar({ document, state: STATE }));
     const items = Array.from(shadow?.querySelectorAll<HTMLButtonElement>('.account') ?? []);
 
     expect(items.map((item) => item.dataset.username)).toEqual([
@@ -74,7 +75,7 @@ describe('favourites bar', () => {
   });
 
   it('falls back to initials when a stored avatar fails to load', () => {
-    const shadow = ensureFavouritesBar({ document, state: STATE })?.shadowRoot;
+    const shadow = shadowRootOf(ensureFavouritesBar({ document, state: STATE }));
     const bob = shadow?.querySelector<HTMLButtonElement>('[data-username="bob"]');
     bob?.querySelector('img')?.dispatchEvent(new Event('error'));
     expect(bob?.querySelector('img')).toBeNull();
@@ -83,14 +84,14 @@ describe('favourites bar', () => {
 
   it('navigates to the selected account', () => {
     const navigate = vi.fn();
-    const shadow = ensureFavouritesBar({ document, state: STATE, navigate })?.shadowRoot;
+    const shadow = shadowRootOf(ensureFavouritesBar({ document, state: STATE, navigate }));
     shadow?.querySelector<HTMLButtonElement>('[data-username="bob"]')?.click();
     expect(navigate).toHaveBeenCalledWith('https://www.instagram.com/bob/');
   });
 
   it('supports collapse and settings controls', () => {
     const host = ensureFavouritesBar({ document, state: STATE });
-    const shadow = host?.shadowRoot;
+    const shadow = shadowRootOf(host);
     const collapse = shadow?.querySelector<HTMLButtonElement>(
       '[aria-label="Collapse favourites"]',
     );
@@ -114,7 +115,7 @@ describe('favourites bar', () => {
   });
 
   it('moves focus with arrow, Home, and End keys', () => {
-    const shadow = ensureFavouritesBar({ document, state: STATE })?.shadowRoot;
+    const shadow = shadowRootOf(ensureFavouritesBar({ document, state: STATE }));
     const items = Array.from(shadow?.querySelectorAll<HTMLButtonElement>('.account') ?? []);
     items[0]?.focus();
     items[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -147,7 +148,9 @@ describe('favourites bar', () => {
   it('removes duplicate hosts without duplicating the bar', () => {
     const duplicate = document.createElement('div');
     duplicate.id = FAVOURITES_BAR_HOST_ID;
+    duplicate.setAttribute('data-marinogram-owned', '');
     document.body.append(duplicate);
+    removeStaleHosts(document);
     const host = ensureFavouritesBar({ document, state: STATE });
     expect(document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)).toHaveLength(1);
     expect(host?.parentElement).toBe(document.body);
@@ -160,8 +163,8 @@ describe('favourites bar', () => {
       state: { ...STATE, collapsed: true },
       actions: barActions,
     });
-    const list = host?.shadowRoot?.querySelector<HTMLElement>('.accounts');
-    const collapse = host?.shadowRoot?.querySelector<HTMLButtonElement>(
+    const list = shadowRootOf(host)?.querySelector<HTMLElement>('.accounts');
+    const collapse = shadowRootOf(host)?.querySelector<HTMLButtonElement>(
       '[aria-label="Expand favourites"]',
     );
     expect(list?.hidden).toBe(true);
@@ -172,11 +175,11 @@ describe('favourites bar', () => {
 
   it('provides keyboard-accessible move and delete controls', () => {
     const barActions = actions();
-    const shadow = ensureFavouritesBar({
+    const shadow = shadowRootOf(ensureFavouritesBar({
       document,
       state: STATE,
       actions: barActions,
-    })?.shadowRoot;
+    }));
     shadow?.querySelector<HTMLButtonElement>(
       '[aria-label="Open favourites settings"]',
     )?.click();
@@ -193,11 +196,11 @@ describe('favourites bar', () => {
 
   it('supports drag-and-drop ordering', () => {
     const barActions = actions();
-    const shadow = ensureFavouritesBar({
+    const shadow = shadowRootOf(ensureFavouritesBar({
       document,
       state: STATE,
       actions: barActions,
-    })?.shadowRoot;
+    }));
     const target = shadow?.querySelector<HTMLButtonElement>(
       '[data-username="carol"]',
     );
@@ -216,13 +219,13 @@ describe('favourites bar', () => {
       .mockReturnValueOnce(false)
       .mockReturnValueOnce(true);
     const downloadExport = vi.fn();
-    const shadow = ensureFavouritesBar({
+    const shadow = shadowRootOf(ensureFavouritesBar({
       document,
       state: STATE,
       actions: barActions,
       confirmImport,
       downloadExport,
-    })?.shadowRoot;
+    }));
     shadow?.querySelector<HTMLButtonElement>(
       '[aria-label="Open favourites settings"]',
     )?.click();

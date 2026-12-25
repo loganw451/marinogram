@@ -8,6 +8,7 @@ import {
   ensurePostFavouriteButtons,
   POST_FAVOURITE_ATTRIBUTE,
 } from './post-favourite-button';
+import { shadowRootOf } from './shadow';
 
 const EMPTY: FavouritesState = {
   version: 1,
@@ -31,7 +32,7 @@ describe('post favourite button', () => {
 
     expect(document.querySelectorAll(`[${POST_FAVOURITE_ATTRIBUTE}]`)).toHaveLength(1);
     expect(host?.nextElementSibling).toBe(saveControl);
-    expect(host?.shadowRoot?.querySelector('button')?.getAttribute('aria-pressed')).toBe(
+    expect(shadowRootOf(host)?.querySelector('button')?.getAttribute('aria-pressed')).toBe(
       'false',
     );
   });
@@ -39,9 +40,9 @@ describe('post favourite button', () => {
   it('adds the post author with a reliably labelled avatar', async () => {
     const onToggle = vi.fn(() => Promise.resolve(true));
     ensurePostFavouriteButtons({ document, state: EMPTY, onToggle });
-    document
-      .querySelector<HTMLElement>(`[${POST_FAVOURITE_ATTRIBUTE}]`)
-      ?.shadowRoot?.querySelector<HTMLButtonElement>('button')
+    shadowRootOf(
+      document.querySelector(`[${POST_FAVOURITE_ATTRIBUTE}]`),
+    )?.querySelector<HTMLButtonElement>('button')
       ?.click();
 
     await vi.waitFor(() => {
@@ -60,9 +61,9 @@ describe('post favourite button', () => {
     };
     const onToggle = vi.fn(() => Promise.resolve(false));
     ensurePostFavouriteButtons({ document, state, onToggle });
-    const button = document
-      .querySelector<HTMLElement>(`[${POST_FAVOURITE_ATTRIBUTE}]`)
-      ?.shadowRoot?.querySelector<HTMLButtonElement>('button');
+    const button = shadowRootOf(
+      document.querySelector(`[${POST_FAVOURITE_ATTRIBUTE}]`),
+    )?.querySelector<HTMLButtonElement>('button');
     expect(button?.textContent).toBe('★');
     button?.click();
     await vi.waitFor(() => {

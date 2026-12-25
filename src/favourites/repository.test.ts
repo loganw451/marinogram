@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   FAVOURITES_STORAGE_KEY,
+  FavouritesLimitError,
   FavouritesRepository,
   InvalidFavouritesStateError,
+  MAX_FAVOURITES,
   MAX_IMPORT_LENGTH,
   normaliseUsername,
 } from './repository';
@@ -246,7 +248,39 @@ describe('FavouritesRepository', () => {
     ).rejects.toBeInstanceOf(InvalidFavouritesStateError);
     expect(storage.setCalls).toBe(0);
   });
+
+  it('refuses to add beyond the limit but still accepts existing names', async () => {
+    storage.value = fullState(MAX_FAVOURITES);
+    await expect(repository.add('one_more')).rejects.toBeInstanceOf(
+      FavouritesLimitError,
+    );
+    await expect(repository.add('user0')).resolves.toEqual(storage.value);
+    expect(storage.setCalls).toBe(0);
+  });
+
+  it('can read, export, and trim a stored list that is over the limit', async () => {
+    storage.value = fullState(MAX_FAVOURITES + 1);
+    await expect(repository.export()).resolves.toContain('user500');
+    const trimmed = await repository.remove('user0');
+    expect(trimmed.favourites).toHaveLength(MAX_FAVOURITES);
+  });
+
+  it('exports unreadable stored data verbatim', async () => {
+    storage.value = { version: 99, favourites: 'unknown' };
+    await expect(repository.export()).rejects.toThrow();
+    expect(JSON.parse(await repository.exportRaw())).toEqual(storage.value);
+  });
 });
+
+function fullState(count: number) {
+  return {
+    version: 1,
+    collapsed: false,
+    favourites: Array.from({ length: count }, (_, index) => ({
+      username: `user${String(index)}`,
+    })),
+  };
+}
 
 describe('normaliseUsername', () => {
   it('trims and lowercases a username', () => {

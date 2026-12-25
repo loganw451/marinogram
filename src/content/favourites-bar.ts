@@ -1,8 +1,13 @@
 import type { FavouriteAccount, FavouritesState } from '../favourites/types';
 import { INSTAGRAM_SELECTORS } from './selectors';
+import { attachPrivateShadow, shadowRootOf } from './shadow';
 
 export const FAVOURITES_BAR_HOST_ID = 'marinogram-favourites-bar';
 export const OPEN_SETTINGS_EVENT = 'marinogram:open-settings';
+
+// Kept out of the DOM, where Instagram's scripts could read the favourites.
+const renderedSignatures = new WeakMap<HTMLElement, string>();
+const RECOVERY_SIGNATURE = 'recovery';
 
 export interface FavouritesBarOptions {
   document: Document;
@@ -33,50 +38,109 @@ export function ensureFavouritesBar({
   const main = document.querySelector(INSTAGRAM_SELECTORS.mainContent);
   if (main === null) return null;
 
-  const hosts = Array.from(
-    document.querySelectorAll<HTMLElement>(`#${FAVOURITES_BAR_HOST_ID}`),
-  );
-  const existing = hosts[0] ?? null;
-  for (const host of hosts) {
-    if (host !== existing) host.remove();
+  const { host, shadow } = ensureHost(document);
+  const signature = JSON.stringify([state.favourites, state.collapsed]);
+  if (renderedSignatures.get(host) !== signature) {
+    shadow.replaceChildren();
+    renderBar(
+      shadow,
+      state,
+      navigate,
+      actions,
+      confirmImport,
+      downloadExport,
+    );
+    renderedSignatures.set(host, signature);
   }
-  if (existing !== null) {
-    setSidebarOffset(existing, document);
-    const signature = stateSignature(state);
-    if (existing.dataset.stateSignature !== signature) {
-      const shadow = existing.shadowRoot;
-      if (shadow !== null) {
-        shadow.replaceChildren();
-        renderBar(
-          shadow,
-          state,
-          navigate,
-          actions,
-          confirmImport,
-          downloadExport,
-        );
-        existing.dataset.stateSignature = signature;
-      }
-    }
-    return existing;
-  }
-
-  const host = document.createElement('div');
-  host.id = FAVOURITES_BAR_HOST_ID;
-  host.setAttribute('data-marinogram-owned', '');
-  const shadow = host.attachShadow({ mode: 'open' });
-  renderBar(
-    shadow,
-    state,
-    navigate,
-    actions,
-    confirmImport,
-    downloadExport,
-  );
-  host.dataset.stateSignature = stateSignature(state);
-  setSidebarOffset(host, document);
-  document.body.append(host);
   return host;
+}
+
+export interface RecoveryBarOptions {
+  document: Document;
+  actions: RecoveryBarActions;
+  confirmImport?: () => boolean;
+  downloadExport?: (json: string) => void;
+}
+
+export interface RecoveryBarActions {
+  exportRaw(): Promise<string>;
+  import(serialisedState: string): Promise<void>;
+}
+
+/** Shown instead of the bar when stored favourites cannot be read. */
+export function ensureRecoveryBar({
+  document,
+  actions,
+  confirmImport = () =>
+    window.confirm('Replace the unreadable favourites with this import?'),
+  downloadExport = (json) => downloadJson(document, json),
+}: RecoveryBarOptions): HTMLElement | null {
+  if (document.querySelector(INSTAGRAM_SELECTORS.mainContent) === null) {
+    return null;
+  }
+  const { host, shadow } = ensureHost(document);
+  if (renderedSignatures.get(host) === RECOVERY_SIGNATURE) return host;
+
+  const style = document.createElement('style');
+  style.textContent = CSS;
+  const bar = element('section', 'bar');
+  bar.setAttribute('aria-label', 'Recover favourites');
+  const title = element('strong', 'title');
+  title.textContent = 'Favourites could not be read';
+  const explanation = element('p', 'explanation');
+  explanation.textContent =
+    'Your stored data has not been changed. Export a copy, then import a valid favourites file to replace it.';
+  const error = element('p', 'error');
+  error.setAttribute('role', 'alert');
+  bar.append(
+    title,
+    explanation,
+    ...createTransferControls(
+      {
+        import: (serialisedState) => actions.import(serialisedState),
+        export: () => actions.exportRaw(),
+      },
+      confirmImport,
+      downloadExport,
+      error,
+    ),
+    error,
+  );
+  shadow.replaceChildren(style, bar);
+  renderedSignatures.set(host, RECOVERY_SIGNATURE);
+  return host;
+}
+
+/** Shows a message in the bar itself, visible even with settings closed. */
+export function showBarNotice(document: Document, message: string): void {
+  for (const host of document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)) {
+    const notice = shadowRootOf(host)?.querySelector('.notice');
+    if (notice !== null && notice !== undefined) notice.textContent = message;
+  }
+}
+
+function ensureHost(document: Document): {
+  host: HTMLElement;
+  shadow: ShadowRoot;
+} {
+  let current: { host: HTMLElement; shadow: ShadowRoot } | undefined;
+  for (const host of document.querySelectorAll<HTMLElement>(
+    `#${FAVOURITES_BAR_HOST_ID}`,
+  )) {
+    const shadow = shadowRootOf(host);
+    if (shadow === undefined) continue;
+    if (current === undefined) current = { host, shadow };
+    else host.remove();
+  }
+  if (current === undefined) {
+    const host = document.createElement('div');
+    host.id = FAVOURITES_BAR_HOST_ID;
+    host.setAttribute('data-marinogram-owned', '');
+    current = { host, shadow: attachPrivateShadow(host) };
+    document.body.append(host);
+  }
+  setSidebarOffset(current.host, document);
+  return current;
 }
 
 function renderBar(
@@ -155,7 +219,10 @@ function renderBar(
   settings.setAttribute('aria-expanded', 'false');
   list.addEventListener('keydown', handleAccountKeydown);
 
-  bar.append(header, list, management);
+  const notice = element('p', 'notice');
+  notice.setAttribute('role', 'alert');
+
+  bar.append(header, notice, list, management);
   shadow.append(style, bar);
 }
 
@@ -218,6 +285,22 @@ function createManagementPanel(
     }
   });
 
+  const transfer = createTransferControls(
+    actions,
+    confirmImport,
+    downloadExport,
+    error,
+  );
+  panel.append(rows, addForm, ...transfer, error);
+  return panel;
+}
+
+function createTransferControls(
+  actions: Pick<FavouritesBarActions, 'import' | 'export'> | undefined,
+  confirmImport: () => boolean,
+  downloadExport: (json: string) => void,
+  error: HTMLElement,
+): HTMLElement[] {
   const transferLabel = element('label', 'field-label');
   transferLabel.textContent = 'Favourites JSON';
   const transfer = document.createElement('textarea');
@@ -248,9 +331,7 @@ function createManagementPanel(
     }
   });
   transferControls.append(importButton, exportButton);
-
-  panel.append(rows, addForm, transferLabel, transferControls, error);
-  return panel;
+  return [transferLabel, transferControls];
 }
 
 function downloadJson(document: Document, json: string): void {
@@ -431,9 +512,7 @@ const CSS = `
   input, textarea { background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 40%, transparent); border-radius: 6px; color: CanvasText; font: inherit; padding: 7px; width: 100%; }
   input:focus-visible, textarea:focus-visible { outline: 3px solid #e87500; outline-offset: 2px; }
   .error { color: #d30000; margin: 0; min-height: 1.3em; }
+  .notice { color: #d30000; margin: 0; }
+  .explanation { margin: 6px 0; }
   [hidden] { display: none !important; }
 `;
-
-function stateSignature(state: FavouritesState): string {
-  return JSON.stringify([state.favourites, state.collapsed]);
-}

@@ -6,6 +6,7 @@ import {
 } from './types';
 import type { FavouritesStorage } from './storage';
 import { trustedInstagramAvatarUrl } from './avatar';
+import { createWriteQueue, type WriteLock } from './write-lock';
 
 export const FAVOURITES_STORAGE_KEY = 'favouritesState';
 export const MAX_FAVOURITES = 500;
@@ -20,11 +21,23 @@ export class InvalidFavouritesStateError extends Error {
   }
 }
 
+export class FavouritesLimitError extends Error {
+  constructor() {
+    super(`You can store up to ${String(MAX_FAVOURITES)} favourites`);
+    this.name = 'FavouritesLimitError';
+  }
+}
+
 export class FavouritesRepository {
   readonly #storage: FavouritesStorage;
+  readonly #writeLock: WriteLock;
 
-  constructor(storage: FavouritesStorage) {
+  constructor(
+    storage: FavouritesStorage,
+    writeLock: WriteLock = createWriteQueue(),
+  ) {
     this.#storage = storage;
+    this.#writeLock = writeLock;
   }
 
   async get(): Promise<FavouritesState> {
@@ -43,56 +56,65 @@ export class FavouritesRepository {
     const normalisedUsername = normaliseUsername(username);
     const validatedAvatarUrl = validateAvatarUrl(metadata.avatarUrl);
     const validatedDisplayName = validateDisplayName(metadata.displayName);
-    const state = await this.get();
+    return this.#writeLock(async () => {
+      const state = await this.get();
 
-    if (
-      state.favourites.some(
-        (favourite) => favourite.username === normalisedUsername,
-      )
-    ) {
-      return state;
-    }
+      if (
+        state.favourites.some(
+          (favourite) => favourite.username === normalisedUsername,
+        )
+      ) {
+        return state;
+      }
+      if (state.favourites.length >= MAX_FAVOURITES) {
+        throw new FavouritesLimitError();
+      }
 
-    return this.#save({
-      ...state,
-      favourites: [
-        ...state.favourites,
-        account(normalisedUsername, validatedAvatarUrl, validatedDisplayName),
-      ],
+      return this.#save({
+        ...state,
+        favourites: [
+          ...state.favourites,
+          account(normalisedUsername, validatedAvatarUrl, validatedDisplayName),
+        ],
+      });
     });
   }
 
   async remove(username: string): Promise<FavouritesState> {
     const normalisedUsername = normaliseUsername(username);
-    const state = await this.get();
-    const favourites = state.favourites.filter(
-      (favourite) => favourite.username !== normalisedUsername,
-    );
+    return this.#writeLock(async () => {
+      const state = await this.get();
+      const favourites = state.favourites.filter(
+        (favourite) => favourite.username !== normalisedUsername,
+      );
 
-    if (favourites.length === state.favourites.length) {
-      return state;
-    }
+      if (favourites.length === state.favourites.length) {
+        return state;
+      }
 
-    return this.#save({ ...state, favourites });
+      return this.#save({ ...state, favourites });
+    });
   }
 
   async reorder(fromIndex: number, toIndex: number): Promise<FavouritesState> {
-    const state = await this.get();
-    assertValidIndex(fromIndex, state.favourites.length, 'fromIndex');
-    assertValidIndex(toIndex, state.favourites.length, 'toIndex');
+    return this.#writeLock(async () => {
+      const state = await this.get();
+      assertValidIndex(fromIndex, state.favourites.length, 'fromIndex');
+      assertValidIndex(toIndex, state.favourites.length, 'toIndex');
 
-    if (fromIndex === toIndex) {
-      return state;
-    }
+      if (fromIndex === toIndex) {
+        return state;
+      }
 
-    const favourites = [...state.favourites];
-    const [moved] = favourites.splice(fromIndex, 1);
-    if (moved === undefined) {
-      throw new RangeError('fromIndex is outside the favourites list');
-    }
-    favourites.splice(toIndex, 0, moved);
+      const favourites = [...state.favourites];
+      const [moved] = favourites.splice(fromIndex, 1);
+      if (moved === undefined) {
+        throw new RangeError('fromIndex is outside the favourites list');
+      }
+      favourites.splice(toIndex, 0, moved);
 
-    return this.#save({ ...state, favourites });
+      return this.#save({ ...state, favourites });
+    });
   }
 
   async import(serialisedState: string): Promise<FavouritesState> {
@@ -108,17 +130,30 @@ export class FavouritesRepository {
 
     // Validation completes before storage is touched, making invalid imports atomic.
     const state = parseState(decoded);
-    return this.#save(state);
+    // Only imports are capped here: stored lists that an earlier version let
+    // grow past the limit must stay readable so that they can be trimmed.
+    if (state.favourites.length > MAX_FAVOURITES) {
+      throw new InvalidFavouritesStateError('Import contains too many favourites');
+    }
+    return this.#writeLock(() => this.#save(state));
   }
 
   async export(): Promise<string> {
     return JSON.stringify(await this.get(), null, 2);
   }
 
+  /** Exports stored data without validating it, to rescue unreadable state. */
+  async exportRaw(): Promise<string> {
+    const stored = await this.#storage.get(FAVOURITES_STORAGE_KEY);
+    return JSON.stringify(stored ?? null, null, 2);
+  }
+
   async setCollapsed(collapsed: boolean): Promise<FavouritesState> {
-    const state = await this.get();
-    if (state.collapsed === collapsed) return state;
-    return this.#save({ ...state, collapsed });
+    return this.#writeLock(async () => {
+      const state = await this.get();
+      if (state.collapsed === collapsed) return state;
+      return this.#save({ ...state, collapsed });
+    });
   }
 
   async updateMetadata(
@@ -126,32 +161,34 @@ export class FavouritesRepository {
     metadata: FavouriteAccountMetadata,
   ): Promise<FavouritesState> {
     const normalisedUsername = normaliseUsername(username);
-    const state = await this.get();
-    const index = state.favourites.findIndex(
-      (favourite) => favourite.username === normalisedUsername,
-    );
-    if (index < 0) return state;
+    return this.#writeLock(async () => {
+      const state = await this.get();
+      const index = state.favourites.findIndex(
+        (favourite) => favourite.username === normalisedUsername,
+      );
+      if (index < 0) return state;
 
-    const current = state.favourites[index];
-    if (current === undefined) return state;
-    const avatarUrl =
-      metadata.avatarUrl === undefined
-        ? current.avatarUrl
-        : validateAvatarUrl(metadata.avatarUrl);
-    const displayName =
-      metadata.displayName === undefined
-        ? current.displayName
-        : validateDisplayName(metadata.displayName);
-    if (
-      avatarUrl === current.avatarUrl &&
-      displayName === current.displayName
-    ) {
-      return state;
-    }
+      const current = state.favourites[index];
+      if (current === undefined) return state;
+      const avatarUrl =
+        metadata.avatarUrl === undefined
+          ? current.avatarUrl
+          : validateAvatarUrl(metadata.avatarUrl);
+      const displayName =
+        metadata.displayName === undefined
+          ? current.displayName
+          : validateDisplayName(metadata.displayName);
+      if (
+        avatarUrl === current.avatarUrl &&
+        displayName === current.displayName
+      ) {
+        return state;
+      }
 
-    const favourites = [...state.favourites];
-    favourites[index] = account(normalisedUsername, avatarUrl, displayName);
-    return this.#save({ ...state, favourites });
+      const favourites = [...state.favourites];
+      favourites[index] = account(normalisedUsername, avatarUrl, displayName);
+      return this.#save({ ...state, favourites });
+    });
   }
 
   async #save(state: FavouritesState): Promise<FavouritesState> {
@@ -187,9 +224,6 @@ function parseState(value: unknown): FavouritesState {
   }
   if (!Array.isArray(value.favourites)) {
     throw new InvalidFavouritesStateError('Favourites must be an array');
-  }
-  if (value.favourites.length > MAX_FAVOURITES) {
-    throw new InvalidFavouritesStateError('State contains too many favourites');
   }
 
   const seen = new Set<string>();

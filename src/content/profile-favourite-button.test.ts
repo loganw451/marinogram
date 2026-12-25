@@ -8,6 +8,7 @@ import {
   extractProfileMetadata,
   PROFILE_BUTTON_HOST_ID,
 } from './profile-favourite-button';
+import { removeStaleHosts, shadowRootOf } from './shadow';
 
 describe('profile favourite button', () => {
   beforeEach(() => {
@@ -35,7 +36,7 @@ describe('profile favourite button', () => {
     expect(first).toBe(second);
     expect(document.querySelector('main header')?.lastElementChild).toBe(first);
     expect(document.querySelectorAll(`#${PROFILE_BUTTON_HOST_ID}`)).toHaveLength(1);
-    const button = first?.shadowRoot?.querySelector('button');
+    const button = shadowRootOf(first)?.querySelector('button');
     expect(button?.getAttribute('aria-pressed')).toBe('false');
     expect(button?.getAttribute('aria-label')).toBe('Add @alice to favourites');
   });
@@ -49,7 +50,7 @@ describe('profile favourite button', () => {
       isFavourite: true,
       onToggle,
     });
-    const button = host?.shadowRoot?.querySelector<HTMLButtonElement>('button');
+    const button = shadowRootOf(host)?.querySelector<HTMLButtonElement>('button');
     expect(button?.textContent).toBe('★');
 
     button?.click();
@@ -72,7 +73,7 @@ describe('profile favourite button', () => {
       isFavourite: false,
       onToggle,
     });
-    host?.shadowRoot?.querySelector<HTMLButtonElement>('button')?.click();
+    shadowRootOf(host)?.querySelector<HTMLButtonElement>('button')?.click();
 
     await vi.waitFor(() => {
       expect(onToggle).toHaveBeenCalledWith(false, {});
@@ -146,7 +147,9 @@ describe('profile favourite button', () => {
   it('removes duplicate button hosts outside the current profile header', () => {
     const duplicate = document.createElement('span');
     duplicate.id = PROFILE_BUTTON_HOST_ID;
+    duplicate.setAttribute('data-marinogram-owned', '');
     document.body.append(duplicate);
+    removeStaleHosts(document);
     const host = ensureProfileFavouriteButton({
       document,
       username: 'alice',

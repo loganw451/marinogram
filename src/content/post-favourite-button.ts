@@ -2,6 +2,7 @@ import type { FavouritesState } from '../favourites/types';
 import { trustedInstagramAvatarUrl } from '../favourites/avatar';
 import { classifyInstagramUrl } from './page-context';
 import { INSTAGRAM_SELECTORS } from './selectors';
+import { attachPrivateShadow, shadowRootOf } from './shadow';
 
 export const POST_FAVOURITE_ATTRIBUTE = 'data-marinogram-post-favourite';
 
@@ -47,7 +48,7 @@ export function ensurePostFavouriteButtons({
 
     const hosts = Array.from(
       post.querySelectorAll<HTMLElement>(`[${POST_FAVOURITE_ATTRIBUTE}]`),
-    );
+    ).filter((host) => shadowRootOf(host) !== undefined);
     const existing = hosts[0] ?? null;
     for (const host of hosts.slice(1)) host.remove();
     const isFavourite = state.favourites.some(
@@ -68,7 +69,7 @@ export function ensurePostFavouriteButtons({
     const host = document.createElement('span');
     host.setAttribute(POST_FAVOURITE_ATTRIBUTE, '');
     host.setAttribute('data-marinogram-owned', '');
-    const shadow = host.attachShadow({ mode: 'open' });
+    const shadow = attachPrivateShadow(host);
     const style = document.createElement('style');
     style.textContent = CSS;
     const button = document.createElement('button');
@@ -140,7 +141,7 @@ function insertionTarget(saveControl: HTMLElement): HTMLElement {
 }
 
 function updateButton(host: HTMLElement, isFavourite: boolean): void {
-  const button = host.shadowRoot?.querySelector<HTMLButtonElement>('button');
+  const button = shadowRootOf(host)?.querySelector<HTMLButtonElement>('button');
   const username = toggleContexts.get(host)?.username;
   if (button === null || button === undefined || username === undefined) return;
   button.setAttribute('aria-pressed', String(isFavourite));

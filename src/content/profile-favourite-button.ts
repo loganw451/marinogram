@@ -1,5 +1,6 @@
 import { classifyInstagramUrl } from './page-context';
 import { INSTAGRAM_SELECTORS } from './selectors';
+import { attachPrivateShadow, shadowRootOf } from './shadow';
 import { trustedInstagramAvatarUrl } from '../favourites/avatar';
 import type { FavouriteAccountMetadata } from '../favourites/types';
 
@@ -32,9 +33,7 @@ export function ensureProfileFavouriteButton(
     username,
     options.profileUrl,
   );
-  const hosts = Array.from(
-    document.querySelectorAll<HTMLElement>(`#${PROFILE_BUTTON_HOST_ID}`),
-  );
+  const hosts = ownHosts(document);
   const existing = hosts.find((host) => header.contains(host)) ?? null;
   for (const host of hosts) {
     if (host !== existing) host.remove();
@@ -52,7 +51,7 @@ export function ensureProfileFavouriteButton(
   host.id = PROFILE_BUTTON_HOST_ID;
   host.dataset.username = username;
   host.setAttribute('data-marinogram-owned', '');
-  const shadow = host.attachShadow({ mode: 'open' });
+  const shadow = attachPrivateShadow(host);
   const style = document.createElement('style');
   style.textContent = CSS;
   const button = document.createElement('button');
@@ -82,7 +81,13 @@ export function ensureProfileFavouriteButton(
 }
 
 export function removeProfileFavouriteButton(document: Document): void {
-  document.getElementById(PROFILE_BUTTON_HOST_ID)?.remove();
+  for (const host of ownHosts(document)) host.remove();
+}
+
+function ownHosts(document: Document): HTMLElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(`#${PROFILE_BUTTON_HOST_ID}`),
+  ).filter((host) => shadowRootOf(host) !== undefined);
 }
 
 export function extractProfileMetadata(
@@ -135,7 +140,7 @@ function profileHeaderAvatar(
 }
 
 function updateButton(host: HTMLElement, isFavourite: boolean): void {
-  const button = host.shadowRoot?.querySelector<HTMLButtonElement>('button');
+  const button = shadowRootOf(host)?.querySelector<HTMLButtonElement>('button');
   if (button === null || button === undefined) return;
   const username = host.dataset.username ?? '';
   button.setAttribute('aria-pressed', String(isFavourite));
