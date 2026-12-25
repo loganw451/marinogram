@@ -1,3 +1,4 @@
+import { installBarToggle } from './bar-toggle';
 import { BrowserNavigationAdapter } from './navigation';
 import {
   ensureFavouritesBar,
@@ -6,10 +7,15 @@ import {
   type FavouritesBarActions,
 } from './favourites-bar';
 import {
+  FAVOURITES_STORAGE_KEY,
   FavouritesRepository,
   InvalidFavouritesStateError,
 } from '../favourites/repository';
 import { createChromeStorageAdapter } from '../favourites/storage';
+import type {
+  FavouriteAccountMetadata,
+  FavouritesState,
+} from '../favourites/types';
 import { createCrossTabWriteLock } from '../favourites/write-lock';
 import {
   ensureProfileFavouriteButton,
@@ -18,6 +24,7 @@ import {
 } from './profile-favourite-button';
 import type { NavigationEvent } from './navigation';
 import { ensurePostFavouriteButtons } from './post-favourite-button';
+import { classifyInstagramUrl } from './page-context';
 import { removeStaleHosts } from './shadow';
 
 const repository = new FavouritesRepository(
@@ -26,116 +33,119 @@ const repository = new FavouritesRepository(
 );
 const navigation = new BrowserNavigationAdapter();
 const barActions: FavouritesBarActions = {
-  async reorder(fromIndex, toIndex) {
-    renderBarState(await repository.reorder(fromIndex, toIndex));
+  async move(username, targetUsername) {
+    render(await repository.move(username, targetUsername));
   },
   async remove(username) {
-    renderBarState(await repository.remove(username));
+    render(await repository.remove(username));
   },
   async add(username) {
-    renderBarState(await repository.add(username));
+    render(await repository.add(username));
   },
   async import(serialisedState) {
-    renderBarState(await repository.import(serialisedState));
+    render(await repository.import(serialisedState));
   },
   export() {
     return repository.export();
   },
   async setCollapsed(collapsed) {
-    renderBarState(await repository.setCollapsed(collapsed));
+    render(await repository.setCollapsed(collapsed));
   },
 };
 navigation.subscribe((event) => {
-  void renderForNavigation(event).catch((error: unknown) => {
-    if (error instanceof InvalidFavouritesStateError) {
-      ensureRecoveryBar({
-        document,
-        actions: {
-          import: (serialisedState) => barActions.import(serialisedState),
-          exportRaw: () => repository.exportRaw(),
-        },
-      });
-      return;
-    }
-    console.error('Marinogram could not render', error);
-  });
+  void renderForNavigation(event).catch(handleRenderError);
+});
+// Fires for changes made in any tab. This must only render: refreshing metadata
+// here could make two tabs overwrite each other's avatar URLs endlessly.
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local' || !(FAVOURITES_STORAGE_KEY in changes)) return;
+  void repository.get().then(render).catch(handleRenderError);
 });
 removeStaleHosts(document);
+installBarToggle(document);
 navigation.start();
 
 async function renderForNavigation(event: NavigationEvent): Promise<void> {
-  let state = await repository.get();
+  const state = await repository.get();
+  if (event.context.kind === 'profile') {
+    const { username } = event.context;
+    if (isFavourite(state, username)) {
+      const metadata = extractProfileMetadata(document, username, event.url);
+      render(await repository.updateMetadata(username, metadata));
+      return;
+    }
+  }
+  render(state);
+}
 
-  if (event.context.kind !== 'profile') {
-    renderBarState(state);
-    renderPostButtons(state);
-    removeProfileFavouriteButton(document);
+function handleRenderError(error: unknown): void {
+  if (!(error instanceof InvalidFavouritesStateError)) {
+    console.error('Marinogram could not render', error);
     return;
   }
-
-  const username = event.context.username;
-  const metadata = extractProfileMetadata(document, username, event.url);
-  if (state.favourites.some((favourite) => favourite.username === username)) {
-    state = await repository.updateMetadata(username, metadata);
-  }
-  renderBarState(state);
-  renderPostButtons(state);
-  ensureProfileFavouriteButton({
+  ensureRecoveryBar({
     document,
-    username,
-    profileUrl: event.url,
-    isFavourite: state.favourites.some(
-      (favourite) => favourite.username === username,
-    ),
-    onToggle: (isFavourite, metadata) =>
-      toggleWithNotice(isFavourite, async () => {
-        renderBarState(
-          isFavourite
-            ? await repository.remove(username)
-            : await repository.add(username, metadata),
-        );
-      }),
+    actions: {
+      import: (serialisedState) => barActions.import(serialisedState),
+      exportRaw: () => repository.exportRaw(),
+    },
   });
 }
 
-function renderBarState(state: Awaited<ReturnType<typeof repository.get>>): void {
+/** Renders every control for the current page, so that none goes out of date. */
+function render(state: FavouritesState): void {
   ensureFavouritesBar({ document, state, actions: barActions });
-}
-
-function renderPostButtons(
-  state: Awaited<ReturnType<typeof repository.get>>,
-): void {
   ensurePostFavouriteButtons({
     document,
     state,
-    onToggle: (username, isFavourite, avatarUrl) =>
-      toggleWithNotice(isFavourite, async () => {
-        const nextState = isFavourite
-          ? await repository.remove(username)
-          : await repository.add(
-              username,
-              avatarUrl === undefined ? {} : { avatarUrl },
-            );
-        renderBarState(nextState);
-        renderPostButtons(nextState);
-      }),
+    onToggle: (username, wasFavourite, avatarUrl) =>
+      toggleFavourite(
+        username,
+        wasFavourite,
+        avatarUrl === undefined ? {} : { avatarUrl },
+      ),
+  });
+
+  const url = window.location.href;
+  const context = classifyInstagramUrl(url);
+  if (context.kind !== 'profile') {
+    removeProfileFavouriteButton(document);
+    return;
+  }
+  const { username } = context;
+  ensureProfileFavouriteButton({
+    document,
+    username,
+    profileUrl: url,
+    isFavourite: isFavourite(state, username),
+    onToggle: (wasFavourite, metadata) =>
+      toggleFavourite(username, wasFavourite, metadata),
   });
 }
 
+function isFavourite(state: FavouritesState, username: string): boolean {
+  return state.favourites.some((favourite) => favourite.username === username);
+}
+
 /** Resolves to the star's new state, reporting failures (such as the limit). */
-async function toggleWithNotice(
-  isFavourite: boolean,
-  toggle: () => Promise<void>,
+async function toggleFavourite(
+  username: string,
+  wasFavourite: boolean,
+  metadata: FavouriteAccountMetadata,
 ): Promise<boolean> {
   showBarNotice(document, '');
   try {
-    await toggle();
-    return !isFavourite;
+    render(
+      wasFavourite
+        ? await repository.remove(username)
+        : await repository.add(username, metadata),
+    );
+    return !wasFavourite;
   } catch (error) {
     showBarNotice(
       document,
       error instanceof Error ? error.message : 'Operation failed',
     );
-    return isFavourite;
+    return wasFavourite;
   }
 }

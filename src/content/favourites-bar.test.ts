@@ -23,7 +23,7 @@ const STATE: FavouritesState = {
 
 function actions() {
   return {
-    reorder: vi.fn(() => Promise.resolve()),
+    move: vi.fn(() => Promise.resolve()),
     remove: vi.fn(() => Promise.resolve()),
     add: vi.fn(() => Promise.resolve()),
     import: vi.fn(() => Promise.resolve()),
@@ -190,7 +190,7 @@ describe('favourites bar', () => {
       '[aria-label="Delete @bob"]',
     )?.click();
 
-    expect(barActions.reorder).toHaveBeenCalledWith(0, 1);
+    expect(barActions.move).toHaveBeenCalledWith('alice.smith', 'bob');
     expect(barActions.remove).toHaveBeenCalledWith('bob');
   });
 
@@ -204,12 +204,73 @@ describe('favourites bar', () => {
     const target = shadow?.querySelector<HTMLButtonElement>(
       '[data-username="carol"]',
     );
-    const drop = new Event('drop', { bubbles: true, cancelable: true });
-    Object.defineProperty(drop, 'dataTransfer', {
-      value: { getData: () => '0' },
-    });
-    target?.dispatchEvent(drop);
-    expect(barActions.reorder).toHaveBeenCalledWith(0, 2);
+    // Anything not dragged from the bar itself is ignored.
+    target?.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    expect(barActions.move).not.toHaveBeenCalled();
+
+    shadow
+      ?.querySelector('[data-username="alice.smith"]')
+      ?.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    target?.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    expect(barActions.move).toHaveBeenCalledWith('alice.smith', 'carol');
+  });
+
+  it('keeps settings, drafts, and focus across re-renders', () => {
+    const render = (...usernames: string[]) =>
+      shadowRootOf(
+        ensureFavouritesBar({
+          document,
+          state: {
+            ...STATE,
+            favourites: usernames.map((username) => ({ username })),
+          },
+          actions: actions(),
+        }),
+      );
+    const focus = (shadow: ShadowRoot | undefined, label: string) =>
+      shadow?.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();
+    const focusedLabel = (shadow: ShadowRoot | undefined) =>
+      shadow?.activeElement?.getAttribute('aria-label');
+
+    let shadow = render('a', 'b', 'c');
+    shadow
+      ?.querySelector<HTMLButtonElement>('[aria-label="Open favourites settings"]')
+      ?.click();
+    const textarea = shadow?.querySelector('textarea');
+    if (textarea) textarea.value = 'draft';
+    const input = shadow?.querySelector('input');
+    if (input) input.value = 'half_typed';
+
+    focus(shadow, 'Move @c left');
+    shadow = render('a', 'c', 'b');
+    expect(shadow?.querySelector<HTMLElement>('.management')?.hidden).toBe(false);
+    expect(
+      shadow?.querySelector('.settings')?.getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(shadow?.querySelector('textarea')?.value).toBe('draft');
+    expect(shadow?.querySelector('input')?.value).toBe('half_typed');
+    expect(focusedLabel(shadow)).toBe('Move @c left');
+
+    shadow = render('c', 'a', 'b');
+    expect(focusedLabel(shadow)).toBe('Move @c right');
+
+    focus(shadow, 'Delete @a');
+    shadow = render('c', 'b');
+    expect(shadow?.activeElement?.classList.contains('manage-row')).toBe(true);
+    expect(shadow?.activeElement?.textContent).toContain('@b');
+
+    focus(shadow, 'Add username');
+    shadow = render('c', 'b', 'half_typed');
+    expect(shadow?.querySelector('input')?.value).toBe('');
+    expect(focusedLabel(shadow)).toBe('Add username');
+  });
+
+  it('does not take focus from the page when re-rendering', () => {
+    document.body.insertAdjacentHTML('beforeend', '<input id="page-input">');
+    ensureFavouritesBar({ document, state: STATE });
+    document.getElementById('page-input')?.focus();
+    ensureFavouritesBar({ document, state: { ...STATE, favourites: [] } });
+    expect(document.activeElement?.id).toBe('page-input');
   });
 
   it('supports manual add, confirmed import, and export', async () => {

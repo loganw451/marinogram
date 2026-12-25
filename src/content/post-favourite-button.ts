@@ -1,5 +1,5 @@
 import type { FavouritesState } from '../favourites/types';
-import { trustedInstagramAvatarUrl } from '../favourites/avatar';
+import { profilePictureUrl } from '../favourites/avatar';
 import { classifyInstagramUrl } from './page-context';
 import { INSTAGRAM_SELECTORS } from './selectors';
 import { attachPrivateShadow, shadowRootOf } from './shadow';
@@ -43,8 +43,7 @@ export function ensurePostFavouriteButtons({
         : [fallbackMain];
   for (const post of posts) {
     const username = postUsername(post);
-    const saveControl = postSaveControl(post);
-    if (username === undefined || saveControl === null) continue;
+    if (username === undefined) continue;
 
     const hosts = Array.from(
       post.querySelectorAll<HTMLElement>(`[${POST_FAVOURITE_ATTRIBUTE}]`),
@@ -65,6 +64,8 @@ export function ensurePostFavouriteButtons({
       updateButton(existing, isFavourite);
       continue;
     }
+    const saveControl = postSaveControl(post);
+    if (saveControl === null) continue;
 
     const host = document.createElement('span');
     host.setAttribute(POST_FAVOURITE_ATTRIBUTE, '');
@@ -123,14 +124,11 @@ function postAvatarUrl(
   username: string,
 ): { avatarUrl?: string } {
   const images = post.querySelectorAll<HTMLImageElement>(
-    INSTAGRAM_SELECTORS.postHeaderImages,
+    INSTAGRAM_SELECTORS.postImages,
   );
   for (const image of images) {
-    const label = image.alt.toLowerCase();
-    if (label.includes(username) && label.includes('profile picture')) {
-      const avatarUrl = trustedInstagramAvatarUrl(image.currentSrc || image.src);
-      if (avatarUrl !== undefined) return { avatarUrl };
-    }
+    const avatarUrl = profilePictureUrl(image, username);
+    if (avatarUrl !== undefined) return { avatarUrl };
   }
   return {};
 }

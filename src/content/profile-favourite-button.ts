@@ -1,7 +1,10 @@
 import { classifyInstagramUrl } from './page-context';
 import { INSTAGRAM_SELECTORS } from './selectors';
 import { attachPrivateShadow, shadowRootOf } from './shadow';
-import { trustedInstagramAvatarUrl } from '../favourites/avatar';
+import {
+  profilePictureUrl,
+  trustedInstagramAvatarUrl,
+} from '../favourites/avatar';
 import type { FavouriteAccountMetadata } from '../favourites/types';
 
 export const PROFILE_BUTTON_HOST_ID = 'marinogram-profile-favourite';
@@ -125,16 +128,12 @@ function profileHeaderAvatar(
   document: Document,
   username: string,
 ): string | undefined {
-  const normalisedUsername = username.toLowerCase();
   const images = document.querySelectorAll<HTMLImageElement>(
     INSTAGRAM_SELECTORS.profileHeaderImages,
   );
   for (const image of images) {
-    const label = image.alt.toLowerCase();
-    if (label.includes(normalisedUsername) && label.includes('profile picture')) {
-      const avatarUrl = trustedInstagramAvatarUrl(image.currentSrc || image.src);
-      if (avatarUrl !== undefined) return avatarUrl;
-    }
+    const avatarUrl = profilePictureUrl(image, username);
+    if (avatarUrl !== undefined) return avatarUrl;
   }
   return undefined;
 }

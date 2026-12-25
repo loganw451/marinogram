@@ -85,6 +85,39 @@ describe('post favourite button', () => {
     expect(document.querySelector(`[${POST_FAVOURITE_ATTRIBUTE}]`)).toBeNull();
   });
 
+  it.each([
+    ['Italian label', 'Salva', '<polygon points="20 21 12 13.44 4 21 4 3 20 3 20 21"/>'],
+    ['saved post', 'Remove', ''],
+    ['saved post, Italian label', 'Rimuovi', '<path d="M20 22a.999.999 0 0 1-.687-.273Z"/>'],
+  ])('finds the Save control by icon: %s', (_name, label, shape) => {
+    const icon = document.querySelector('svg[aria-label="Save"]');
+    icon?.setAttribute('aria-label', label);
+    if (icon) icon.innerHTML = shape;
+    ensurePostFavouriteButtons({
+      document,
+      state: EMPTY,
+      onToggle: vi.fn(() => Promise.resolve(true)),
+    });
+    expect(
+      document.querySelector(`[${POST_FAVOURITE_ATTRIBUTE}]`)?.nextElementSibling,
+    ).toBe(document.querySelector('[role="button"]'));
+  });
+
+  it('reads a translated avatar label in a post without a header element', () => {
+    const header = document.querySelector('header');
+    header?.replaceWith(...Array.from(header.childNodes));
+    const avatar = document.querySelector('img');
+    const url = 'https://scontent.cdninstagram.com/v/t51.2885-19/excel.jpg';
+    avatar?.setAttribute('alt', 'Immagine del profilo di excel.ai__india');
+    avatar?.setAttribute('src', url);
+    const onToggle = vi.fn(() => Promise.resolve(true));
+    ensurePostFavouriteButtons({ document, state: EMPTY, onToggle });
+    shadowRootOf(document.querySelector(`[${POST_FAVOURITE_ATTRIBUTE}]`))
+      ?.querySelector('button')
+      ?.click();
+    expect(onToggle).toHaveBeenCalledWith('excel.ai__india', false, url);
+  });
+
   it('supports a single-post main layout without an article element', () => {
     document.querySelector('article')?.replaceWith(
       ...(Array.from(document.querySelector('article')?.childNodes ?? [])),

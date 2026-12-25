@@ -80,22 +80,20 @@ describe('FavouritesRepository', () => {
     expect(storage.setCalls).toBe(writesAfterRemove);
   });
 
-  it('reorders favourites and rejects invalid indices', async () => {
-    await repository.add('one');
-    await repository.add('two');
-    await repository.add('three');
-    await expect(repository.reorder(0, 2)).resolves.toEqual({
-      version: 1,
-      favourites: [
-        { username: 'two' },
-        { username: 'three' },
-        { username: 'one' },
-      ],
-      collapsed: false,
-    });
-    await expect(repository.reorder(-1, 0)).rejects.toBeInstanceOf(RangeError);
-    await expect(repository.reorder(0, 3)).rejects.toBeInstanceOf(RangeError);
-    await expect(repository.reorder(0.5, 1)).rejects.toBeInstanceOf(RangeError);
+  it('moves accounts by name and ignores accounts that are gone', async () => {
+    await repository.add('alice');
+    await repository.add('bob');
+    await repository.add('carol');
+    const names = async (operation: ReturnType<FavouritesRepository['move']>) =>
+      (await operation).favourites.map(({ username }) => username);
+
+    expect(await names(repository.move('Alice', 'carol'))).toEqual(['bob', 'carol', 'alice']);
+    expect(await names(repository.move('alice', 'carol'))).toEqual(['bob', 'alice', 'carol']);
+    const writes = storage.setCalls;
+    expect(await names(repository.move('gone', 'bob'))).toEqual(['bob', 'alice', 'carol']);
+    expect(await names(repository.move('bob', 'gone'))).toEqual(['bob', 'alice', 'carol']);
+    expect(await names(repository.move('bob', 'bob'))).toEqual(['bob', 'alice', 'carol']);
+    expect(storage.setCalls).toBe(writes);
   });
 
   it('imports, normalises, persists, and exports versioned JSON', async () => {

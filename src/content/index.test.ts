@@ -12,6 +12,8 @@ const PROFILE = '<main role="main"><header><h1>alice</h1></header></main>';
 let stored: Record<string, unknown> = {};
 let shadowRootOf: (host: Element | null) => ShadowRoot | undefined;
 
+type StorageListener = (changes: Record<string, unknown>, area: string) => void;
+let notifyChange: StorageListener = () => undefined;
 let extensionGeneration = 0;
 const observers = new Set<MutationObserver>();
 const NativeMutationObserver = MutationObserver;
@@ -35,6 +37,11 @@ async function boot(state: unknown): Promise<void> {
   vi.stubGlobal('MutationObserver', TrackedMutationObserver);
   vi.stubGlobal('chrome', {
     storage: {
+      onChanged: {
+        addListener: (listener: StorageListener) => {
+          notifyChange = listener;
+        },
+      },
       local: {
         get: () => whileCurrent(() => structuredClone(stored)),
         set: (items: Record<string, unknown>) =>
@@ -128,6 +135,35 @@ describe('content script', () => {
       expect(bar()?.querySelectorAll('button.account')).toHaveLength(2);
     });
     expect(stored[FAVOURITES_STORAGE_KEY]).toEqual(stateWith(2));
+  });
+
+  it('updates the profile star when the account is changed from the bar', async () => {
+    await boot({
+      ...stateWith(0),
+      favourites: [{ username: 'alice' }, { username: 'bob' }],
+    });
+    expect(star()?.getAttribute('aria-pressed')).toBe('true');
+    bar()?.querySelector<HTMLButtonElement>('[aria-label="Delete @alice"]')?.click();
+    await vi.waitFor(() => {
+      expect(star()?.getAttribute('aria-pressed')).toBe('false');
+    });
+    star()?.click();
+    await vi.waitFor(() => {
+      expect(star()?.getAttribute('aria-pressed')).toBe('true');
+    });
+    expect(bar()?.querySelector('[data-username="alice"]')).not.toBeNull();
+  });
+
+  it('shows changes made in another tab without writing', async () => {
+    await boot(stateWith(1));
+    const changed = { ...stateWith(0), favourites: [{ username: 'alice' }] };
+    stored = { [FAVOURITES_STORAGE_KEY]: changed };
+    notifyChange({ [FAVOURITES_STORAGE_KEY]: {} }, 'local');
+    await vi.waitFor(() => {
+      expect(star()?.getAttribute('aria-pressed')).toBe('true');
+    });
+    expect(bar()?.querySelectorAll('button.account')).toHaveLength(1);
+    expect(stored[FAVOURITES_STORAGE_KEY]).toEqual(changed);
   });
 
   it('settles when two live instances share the page', async () => {

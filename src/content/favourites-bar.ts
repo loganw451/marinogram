@@ -9,6 +9,14 @@ export const OPEN_SETTINGS_EVENT = 'marinogram:open-settings';
 const renderedSignatures = new WeakMap<HTMLElement, string>();
 const RECOVERY_SIGNATURE = 'recovery';
 
+const BAR_WIDTH = 220;
+const VIEWPORT_MARGIN = 12;
+const MIN_BAR_SPACE = 360;
+
+// Held here rather than in the drag data: Instagram's scripts can read that, and
+// anything else dropped on the bar must not be mistaken for an account.
+let draggedUsername: string | undefined;
+
 export interface FavouritesBarOptions {
   document: Document;
   state: FavouritesState;
@@ -19,7 +27,7 @@ export interface FavouritesBarOptions {
 }
 
 export interface FavouritesBarActions {
-  reorder(fromIndex: number, toIndex: number): Promise<void>;
+  move(username: string, targetUsername: string): Promise<void>;
   remove(username: string): Promise<void>;
   add(username: string): Promise<void>;
   import(serialisedState: string): Promise<void>;
@@ -41,6 +49,7 @@ export function ensureFavouritesBar({
   const { host, shadow } = ensureHost(document);
   const signature = JSON.stringify([state.favourites, state.collapsed]);
   if (renderedSignatures.get(host) !== signature) {
+    const view = captureView(shadow);
     shadow.replaceChildren();
     renderBar(
       shadow,
@@ -50,6 +59,7 @@ export function ensureFavouritesBar({
       confirmImport,
       downloadExport,
     );
+    restoreView(shadow, view, state);
     renderedSignatures.set(host, signature);
   }
   return host;
@@ -111,12 +121,145 @@ export function ensureRecoveryBar({
   return host;
 }
 
-/** Shows a message in the bar itself, visible even with settings closed. */
+/** Shows a message in the bar itself, opening it if there is one to read. */
 export function showBarNotice(document: Document, message: string): void {
-  for (const host of document.querySelectorAll(`#${FAVOURITES_BAR_HOST_ID}`)) {
-    const notice = shadowRootOf(host)?.querySelector('.notice');
-    if (notice !== null && notice !== undefined) notice.textContent = message;
+  const notice = shadowRootOf(ownBarHost(document))?.querySelector('.notice');
+  if (notice === null || notice === undefined) return;
+  notice.textContent = message;
+  if (message !== '') setBarOpen(document, true);
+}
+
+/** The bar created by this content script, if it is on the page. */
+export function ownBarHost(document: Document): HTMLElement | undefined {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(`#${FAVOURITES_BAR_HOST_ID}`),
+  ).find((host) => shadowRootOf(host) !== undefined);
+}
+
+export function isBarOpen(document: Document): boolean {
+  return ownBarHost(document)?.hidden === false;
+}
+
+export function setBarOpen(
+  document: Document,
+  open: boolean,
+  { focus = false }: { focus?: boolean } = {},
+): void {
+  const host = ownBarHost(document);
+  if (host === undefined) return;
+  if (open && host.hidden) positionBesideHome(host, document);
+  host.hidden = !open;
+  if (!open || !focus) return;
+  const shadow = shadowRootOf(host);
+  const target =
+    shadow?.querySelector<HTMLElement>('.accounts:not([hidden]) .account') ??
+    shadow?.querySelector<HTMLElement>('button');
+  target?.focus({ preventScroll: true });
+}
+
+interface BarView {
+  managementOpen: boolean;
+  scrollTop: number;
+  usernameDraft: string;
+  transferDraft: string;
+  focusLabel: string | null;
+  focusedRow: number;
+  selection: [number | null, number | null] | undefined;
+}
+
+/** Records what the user was doing, so that a re-render does not interrupt it. */
+function captureView(shadow: ShadowRoot): BarView | undefined {
+  const management = shadow.querySelector<HTMLElement>('.management');
+  if (management === null) return undefined;
+  const focused = shadow.activeElement;
+  const row = focused?.closest('.manage-row') ?? null;
+  return {
+    managementOpen: !management.hidden,
+    scrollTop: shadow.querySelector('.bar')?.scrollTop ?? 0,
+    usernameDraft: shadow.querySelector('input')?.value ?? '',
+    transferDraft: shadow.querySelector('textarea')?.value ?? '',
+    focusLabel: focused?.getAttribute('aria-label') ?? null,
+    focusedRow:
+      row === null
+        ? -1
+        : Array.from(shadow.querySelectorAll('.manage-row')).indexOf(row),
+    selection: isTextField(focused)
+      ? [focused.selectionStart, focused.selectionEnd]
+      : undefined,
+  };
+}
+
+function restoreView(
+  shadow: ShadowRoot,
+  view: BarView | undefined,
+  state: FavouritesState,
+): void {
+  if (view === undefined) return;
+  if (view.managementOpen) setManagementOpen(shadow, true);
+
+  const input = shadow.querySelector('input');
+  const added = view.usernameDraft.trim().toLowerCase();
+  if (
+    input !== null &&
+    !state.favourites.some(({ username }) => username === added)
+  ) {
+    input.value = view.usernameDraft;
   }
+  const transfer = shadow.querySelector('textarea');
+  if (transfer !== null) transfer.value = view.transferDraft;
+
+  if (view.focusLabel !== null) {
+    const target = focusTarget(shadow, view.focusLabel, view.focusedRow);
+    target?.focus({ preventScroll: true });
+    if (view.selection !== undefined && isTextField(target)) {
+      target.setSelectionRange(...view.selection);
+    }
+  }
+  const bar = shadow.querySelector('.bar');
+  if (bar !== null) bar.scrollTop = view.scrollTop;
+}
+
+function focusTarget(
+  shadow: ShadowRoot,
+  label: string,
+  rowIndex: number,
+): HTMLElement | null {
+  const same = Array.from(
+    shadow.querySelectorAll<HTMLElement>('[aria-label]'),
+  ).find((node) => node.getAttribute('aria-label') === label);
+  if (same !== undefined && !(same instanceof HTMLButtonElement && same.disabled)) {
+    return same;
+  }
+  // The account reached an end of the list, so its button is now disabled.
+  const sibling = same
+    ?.closest('.manage-row')
+    ?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+  if (sibling !== null && sibling !== undefined) return sibling;
+  // The account was deleted. Focus the next row itself, not its Delete button,
+  // so that holding or repeating Enter cannot delete another account.
+  const rows = shadow.querySelectorAll<HTMLElement>('.manage-row');
+  return rowIndex < 0
+    ? null
+    : (rows[Math.min(rowIndex, rows.length - 1)] ??
+        shadow.querySelector('input'));
+}
+
+function isTextField(
+  node: Element | null,
+): node is HTMLInputElement | HTMLTextAreaElement {
+  return node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement;
+}
+
+function setManagementOpen(shadow: ShadowRoot, open: boolean): void {
+  const management = shadow.querySelector<HTMLElement>('.management');
+  const settings = shadow.querySelector('.settings');
+  if (management === null || settings === null) return;
+  management.hidden = !open;
+  settings.setAttribute('aria-expanded', String(open));
+  settings.setAttribute(
+    'aria-label',
+    open ? 'Close favourites settings' : 'Open favourites settings',
+  );
 }
 
 function ensureHost(document: Document): {
@@ -136,10 +279,10 @@ function ensureHost(document: Document): {
     const host = document.createElement('div');
     host.id = FAVOURITES_BAR_HOST_ID;
     host.setAttribute('data-marinogram-owned', '');
+    host.hidden = true;
     current = { host, shadow: attachPrivateShadow(host) };
     document.body.append(host);
   }
-  setSidebarOffset(current.host, document);
   return current;
 }
 
@@ -169,16 +312,19 @@ function renderBar(
     'aria-label',
     state.collapsed ? 'Expand favourites' : 'Collapse favourites',
   );
-  const settings = button('Open favourites settings', 'control');
+  const settings = button('Open favourites settings', 'control settings');
   settings.textContent = '⚙';
   controls.append(collapse, settings);
   header.append(title, controls);
 
+  const notice = element('p', 'notice');
+  notice.setAttribute('role', 'alert');
+
   const list = element('div', 'accounts');
   list.id = 'marinogram-account-list';
   list.hidden = state.collapsed;
-  state.favourites.forEach((account, index) => {
-    list.append(createAccountItem(account, index, navigate, actions));
+  state.favourites.forEach((account) => {
+    list.append(createAccountItem(account, navigate, actions, notice));
   });
 
   const management = createManagementPanel(
@@ -206,21 +352,13 @@ function renderBar(
     }
   });
   settings.addEventListener('click', () => {
-    management.hidden = !management.hidden;
-    settings.setAttribute('aria-expanded', String(!management.hidden));
-    settings.setAttribute(
-      'aria-label',
-      management.hidden ? 'Open favourites settings' : 'Close favourites settings',
-    );
+    setManagementOpen(shadow, management.hidden);
     shadow.host.dispatchEvent(
       new CustomEvent(OPEN_SETTINGS_EVENT, { bubbles: true, composed: true }),
     );
   });
   settings.setAttribute('aria-expanded', 'false');
   list.addEventListener('keydown', handleAccountKeydown);
-
-  const notice = element('p', 'notice');
-  notice.setAttribute('role', 'alert');
 
   bar.append(header, notice, list, management);
   shadow.append(style, bar);
@@ -241,22 +379,29 @@ function createManagementPanel(
   const rows = element('ol', 'manage-list');
   state.favourites.forEach((account, index) => {
     const row = element('li', 'manage-row');
+    row.tabIndex = -1;
+    const previous = state.favourites[index - 1]?.username;
+    const next = state.favourites[index + 1]?.username;
     const name = element('span', 'manage-name');
     name.textContent = `@${account.username}`;
     const moveLeft = button(`Move @${account.username} left`, 'small-action');
     moveLeft.textContent = '←';
-    moveLeft.disabled = index === 0 || actions === undefined;
+    moveLeft.disabled = previous === undefined || actions === undefined;
     const moveRight = button(`Move @${account.username} right`, 'small-action');
     moveRight.textContent = '→';
-    moveRight.disabled = index === state.favourites.length - 1 || actions === undefined;
+    moveRight.disabled = next === undefined || actions === undefined;
     const remove = button(`Delete @${account.username}`, 'small-action danger');
     remove.textContent = 'Delete';
     remove.disabled = actions === undefined;
     moveLeft.addEventListener('click', () => {
-      if (actions !== undefined) run(actions.reorder(index, index - 1), error);
+      if (actions !== undefined && previous !== undefined) {
+        run(actions.move(account.username, previous), error);
+      }
     });
     moveRight.addEventListener('click', () => {
-      if (actions !== undefined) run(actions.reorder(index, index + 1), error);
+      if (actions !== undefined && next !== undefined) {
+        run(actions.move(account.username, next), error);
+      }
     });
     remove.addEventListener('click', () => {
       if (actions !== undefined) run(actions.remove(account.username), error);
@@ -270,6 +415,7 @@ function createManagementPanel(
   addLabel.textContent = 'Add username';
   const addInput = document.createElement('input');
   addInput.name = 'username';
+  addInput.setAttribute('aria-label', 'Add username');
   addInput.required = true;
   addInput.autocomplete = 'off';
   addInput.pattern = '[A-Za-z0-9._]{1,30}';
@@ -305,6 +451,7 @@ function createTransferControls(
   transferLabel.textContent = 'Favourites JSON';
   const transfer = document.createElement('textarea');
   transfer.rows = 6;
+  transfer.setAttribute('aria-label', 'Favourites JSON');
   transferLabel.append(transfer);
   const transferControls = element('div', 'transfer-controls');
   const importButton = button('Import favourites JSON', 'primary-action');
@@ -350,50 +497,49 @@ function downloadJson(document: Document, json: string): void {
   view.setTimeout(() => view.URL.revokeObjectURL(url), 0);
 }
 
-function setSidebarOffset(host: HTMLElement, document: Document): void {
+function positionBesideHome(host: HTMLElement, document: Document): void {
   const view = document.defaultView;
-  if (view === null) return;
-  let navigationRight = view.innerWidth >= 900 ? 68 : 0;
-  const navigations = document.querySelectorAll<HTMLElement>(
-    INSTAGRAM_SELECTORS.primaryNavigation,
+  const home = document.querySelector(INSTAGRAM_SELECTORS.homeLink);
+  if (view === null || home === null) return;
+  const rect = home.getBoundingClientRect();
+  const left = Math.min(
+    rect.right + 8,
+    view.innerWidth - BAR_WIDTH - VIEWPORT_MARGIN,
   );
-  for (const navigation of navigations) {
-    const rect = navigation.getBoundingClientRect();
-    if (
-      rect.left <= 16 &&
-      rect.right > 0 &&
-      rect.height >= view.innerHeight * 0.5
-    ) {
-      navigationRight = Math.max(navigationRight, rect.right);
-    }
-  }
-  host.style.setProperty('--marinogram-left', `${String(navigationRight + 12)}px`);
+  // In narrow windows Home sits at the bottom, so leave room to show the list.
+  const top = Math.min(rect.top, view.innerHeight - MIN_BAR_SPACE);
+  host.style.left = `${String(Math.max(VIEWPORT_MARGIN, left))}px`;
+  host.style.top = `${String(Math.max(VIEWPORT_MARGIN, top))}px`;
+  host.style.setProperty('--marinogram-top', host.style.top);
 }
 
 function createAccountItem(
   account: FavouriteAccount,
-  index: number,
   navigate: (url: string) => void,
   actions: FavouritesBarActions | undefined,
+  notice: HTMLElement,
 ): HTMLButtonElement {
   const item = button(`Open @${account.username}`, 'account');
   item.dataset.username = account.username;
   item.draggable = actions !== undefined;
-  item.addEventListener('dragstart', (event) => {
-    event.dataTransfer?.setData('text/plain', String(index));
+  item.addEventListener('dragstart', () => {
+    draggedUsername = account.username;
+  });
+  item.addEventListener('dragend', () => {
+    draggedUsername = undefined;
   });
   item.addEventListener('dragover', (event) => {
-    if (actions !== undefined) event.preventDefault();
+    if (actions !== undefined && draggedUsername !== undefined) {
+      event.preventDefault();
+    }
   });
   item.addEventListener('drop', (event) => {
+    const dragged = draggedUsername;
+    draggedUsername = undefined;
+    if (actions === undefined || dragged === undefined) return;
     event.preventDefault();
-    const fromIndex = Number(event.dataTransfer?.getData('text/plain'));
-    if (
-      actions !== undefined &&
-      Number.isInteger(fromIndex) &&
-      fromIndex !== index
-    ) {
-      void actions.reorder(fromIndex, index);
+    if (dragged !== account.username) {
+      run(actions.move(dragged, account.username), notice);
     }
   });
 
@@ -487,9 +633,10 @@ function run(operation: Promise<unknown>, error: HTMLElement): void {
 }
 
 const CSS = `
-  :host { color-scheme: light dark; display: block; font: 14px/1.3 system-ui, sans-serif; left: var(--marinogram-left, 80px); max-height: calc(100vh - 24px); position: fixed; top: 12px; width: 220px; z-index: 20; }
+  :host { color-scheme: light dark; display: block; font: 14px/1.3 system-ui, sans-serif; left: 80px; position: fixed; top: 12px; width: ${String(BAR_WIDTH)}px; z-index: 20; }
+  :host([hidden]) { display: none; }
   * { box-sizing: border-box; }
-  .bar { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-left: 4px solid #e87500; border-radius: 8px; box-shadow: 0 2px 8px color-mix(in srgb, CanvasText 10%, transparent); color: CanvasText; max-height: calc(100vh - 24px); overflow-y: auto; padding: 8px 12px; }
+  .bar { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-left: 4px solid #e87500; border-radius: 8px; box-shadow: 0 2px 8px color-mix(in srgb, CanvasText 10%, transparent); color: CanvasText; max-height: calc(100vh - var(--marinogram-top, 12px) - 12px); overflow-y: auto; padding: 8px 12px; }
   .header { align-items: center; display: flex; justify-content: space-between; margin-bottom: 6px; }
   .title { font-size: 13px; }
   .controls { display: flex; gap: 4px; }
@@ -513,6 +660,7 @@ const CSS = `
   input:focus-visible, textarea:focus-visible { outline: 3px solid #e87500; outline-offset: 2px; }
   .error { color: #d30000; margin: 0; min-height: 1.3em; }
   .notice { color: #d30000; margin: 0; }
+  .manage-row:focus { outline: 2px solid #e87500; outline-offset: 2px; }
   .explanation { margin: 6px 0; }
   [hidden] { display: none !important; }
 `;

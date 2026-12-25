@@ -1,6 +1,12 @@
 # Marinogram
 
-Marinogram is a privacy-focused Chrome Manifest V3 extension intended to add an independent favourite-account bar to Instagram. Milestone 1 provides only the extension scaffold; it does not add or modify any Instagram UI.
+Marinogram is a privacy-focused Chrome Manifest V3 extension that adds an independent favourite-account bar to Instagram, plus a star on posts and profiles for adding or removing accounts.
+
+## Use
+
+- **Open the bar:** right-click Instagram's **Home** button, or focus it and press the context-menu key or Shift+F10.
+- **Close it:** right-click Home again, click elsewhere on the page, or press Escape.
+- **Get the browser's own menu on Home:** Shift+right-click.
 
 ## Requirements
 

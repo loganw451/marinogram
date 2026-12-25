@@ -96,23 +96,22 @@ export class FavouritesRepository {
     });
   }
 
-  async reorder(fromIndex: number, toIndex: number): Promise<FavouritesState> {
+  /**
+   * Moves an account to the position held by another. Accounts are named rather
+   * than indexed because another tab may have changed the list meanwhile.
+   */
+  async move(username: string, targetUsername: string): Promise<FavouritesState> {
+    const moving = normaliseUsername(username);
+    const target = normaliseUsername(targetUsername);
     return this.#writeLock(async () => {
       const state = await this.get();
-      assertValidIndex(fromIndex, state.favourites.length, 'fromIndex');
-      assertValidIndex(toIndex, state.favourites.length, 'toIndex');
-
-      if (fromIndex === toIndex) {
-        return state;
-      }
+      const names = state.favourites.map((favourite) => favourite.username);
+      const fromIndex = names.indexOf(moving);
+      const toIndex = names.indexOf(target);
+      if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return state;
 
       const favourites = [...state.favourites];
-      const [moved] = favourites.splice(fromIndex, 1);
-      if (moved === undefined) {
-        throw new RangeError('fromIndex is outside the favourites list');
-      }
-      favourites.splice(toIndex, 0, moved);
-
+      favourites.splice(toIndex, 0, ...favourites.splice(fromIndex, 1));
       return this.#save({ ...state, favourites });
     });
   }
@@ -273,12 +272,6 @@ function parseState(value: unknown): FavouritesState {
     favourites,
     collapsed: value.collapsed ?? false,
   };
-}
-
-function assertValidIndex(index: number, length: number, name: string): void {
-  if (!Number.isInteger(index) || index < 0 || index >= length) {
-    throw new RangeError(`${name} is outside the favourites list`);
-  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
